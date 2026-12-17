@@ -6,6 +6,7 @@ import (
 
 	"apptray/internal/config"
 	"apptray/internal/desktop"
+	"apptray/internal/store"
 )
 
 // fixture returns the same small world for every test: five apps, already in
@@ -60,7 +61,7 @@ func TestRows(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := Rows(entries, cfg, tt.tab, tt.open, tt.query)
+			got := Rows(entries, cfg, store.Memory(), tt.tab, tt.open, tt.query)
 
 			// "No matches" must be an empty slice, never nil: the UI ranges
 			// over this and asks for len() without a nil check.
@@ -78,7 +79,7 @@ func TestRows(t *testing.T) {
 func TestRowsCategoriesAreDrillable(t *testing.T) {
 	entries, cfg := fixture()
 
-	got := Rows(entries, cfg, TabCategories, "", "")
+	got := Rows(entries, cfg, store.Memory(), TabCategories, "", "")
 
 	// Map iteration order is random, so this also pins down the sort.
 	wantTitles := []string{"Graphics", "Internet", "Other", "Work"}
@@ -108,7 +109,7 @@ func TestRowsCategoriesAreDrillable(t *testing.T) {
 func TestRowsInsideAGroup(t *testing.T) {
 	entries, cfg := fixture()
 
-	got := Rows(entries, cfg, TabCategories, "Work", "")
+	got := Rows(entries, cfg, store.Memory(), TabCategories, "Work", "")
 
 	wantTitles := []string{"Code", "Slack"} // the scan order, preserved
 	titles := make([]string, len(got))
@@ -127,7 +128,7 @@ func TestRowsInsideAGroup(t *testing.T) {
 func TestCounts(t *testing.T) {
 	entries, cfg := fixture()
 
-	got := Counts(entries, cfg)
+	got := Counts(entries, cfg, store.Memory())
 
 	if len(got) != TabCount() {
 		t.Fatalf("Counts returned %d numbers, want one per tab (%d)", len(got), TabCount())
@@ -202,5 +203,121 @@ func TestTabNamesCoverEveryTab(t *testing.T) {
 	}
 	if TabNames[TabPower] != "Power" {
 		t.Errorf("TabNames[TabPower] = %q, want %q", TabNames[TabPower], "Power")
+	}
+}
+
+// titles is the row titles, for comparing a whole list at once.
+func titles(items []Item) []string {
+	out := make([]string, len(items))
+	for i, item := range items {
+		out[i] = item.Title
+	}
+	return out
+}
+
+func TestPinnedAppsLeadTheUnfilteredList(t *testing.T) {
+	entries, cfg := fixture()
+	s := store.Memory()
+	s.TogglePin("slack")
+	s.TogglePin("firefox")
+
+	got := Rows(entries, cfg, s, TabSearch, "", "")
+
+	// Pins first, each half still alphabetical.
+	want := []string{"Firefox", "Slack", "Code", "GIMP", "Mystery"}
+	if !reflect.DeepEqual(titles(got), want) {
+		t.Errorf("titles = %v, want %v", titles(got), want)
+	}
+	if !got[0].Pinned || got[2].Pinned {
+		t.Errorf("Pinned flags wrong: %+v", got)
+	}
+
+	// And the scan order underneath must be untouched: search.Filter hands
+	// back the caller's own slice for an empty query.
+	if entries[0].ID != "code" {
+		t.Errorf("pinning reordered the caller's entries: %v", entries[0].ID)
+	}
+
+	// Once you type, the best match wins, pinned or not.
+	if got := Rows(entries, cfg, s, TabSearch, "", "gimp"); len(got) != 1 || got[0].Title != "GIMP" {
+		t.Errorf("query results = %v, want [GIMP]", titles(got))
+	}
+}
+
+func TestScreenTagsAddToGroups(t *testing.T) {
+	entries, cfg := fixture()
+	s := store.Memory()
+	s.ToggleTag("firefox", "Favorites")
+
+	// A new group appears in Categories, holding the tagged app...
+	if got := Rows(entries, cfg, s, TabCategories, "Favorites", ""); !reflect.DeepEqual(titles(got), []string{"Firefox"}) {
+		t.Errorf("Favorites holds %v, want [Firefox]", titles(got))
+	}
+	// ...which stays in its category too: screen tags add, they don't move.
+	if got := Rows(entries, cfg, s, TabCategories, "Internet", ""); !reflect.DeepEqual(titles(got), []string{"Firefox"}) {
+		t.Errorf("Internet holds %v, want [Firefox]", titles(got))
+	}
+}
+
+func TestTagRows(t *testing.T) {
+	entries, cfg := fixture()
+	s := store.Memory()
+	s.ToggleTag("firefox", "Graphics")
+
+	byTitle := func(items []Item) map[string]Item {
+		m := map[string]Item{}
+		for _, item := range items {
+			m[item.Title] = item
+		}
+		return m
+	}
+
+	rows := byTitle(TagRows(entries, cfg, s, "firefox", ""))
+	if rows["Internet"].Run != nil {
+		t.Error("Internet: Firefox is in it by category, nothing to toggle")
+	}
+	if rows["Work"].Run == nil {
+		t.Error("Work: should be offered as a tag")
+	}
+	if rows["Graphics"].Run == nil {
+		t.Fatal("Graphics: a screen tag should be removable")
+	}
+
+	// Running a row toggles the tag.
+	rows["Graphics"].Run()
+	if s.HasTag("firefox", "Graphics") {
+		t.Error("running a tagged row should remove the tag")
+	}
+	rows["Work"].Run()
+	if !s.HasTag("firefox", "Work") {
+		t.Error("running an untagged row should add the tag")
+	}
+}
+
+func TestTagRowsNewGroup(t *testing.T) {
+	entries, cfg := fixture()
+	s := store.Memory()
+
+	tests := []struct {
+		query string
+		want  []string
+	}{
+		{"", []string{"Graphics", "Internet", "Other", "Work"}}, // no offer for an empty name
+		{"work", []string{"Work"}},                              // exact match, case aside
+		{"wo", []string{"Work", "New group: wo"}},               // existing match comes first
+		{"Music", []string{"New group: Music"}},                 // nothing matches
+		{"  Music  ", []string{"New group: Music"}},             // trimmed
+	}
+	for _, tt := range tests {
+		got := titles(TagRows(entries, cfg, s, "gimp", tt.query))
+		if !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("TagRows(%q) = %v, want %v", tt.query, got, tt.want)
+		}
+	}
+
+	rows := TagRows(entries, cfg, s, "gimp", "Music")
+	rows[0].Run()
+	if !s.HasTag("gimp", "Music") {
+		t.Error("running the New group row should create the group with the app in it")
 	}
 }
