@@ -2,6 +2,7 @@
 package search
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -78,6 +79,15 @@ func isBoundary(r rune) bool {
 
 // Filter returns the entries matching query, best match first.
 // An empty query returns everything, untouched and in its original order.
+//
+// Matches come in two tiers, and every name match outranks every other kind:
+//
+//  1. the query fuzzily matches the app's Name, ranked by Score
+//  2. otherwise, the query appears in what the app is or does (see
+//     describedBy), so "patch" finds qpwgraph by its "Patchbay" keyword
+//
+// Without the tiers, typing "fire" could put an app whose keywords mention
+// fire above Firefox itself.
 func Filter(entries []desktop.Entry, query string) []desktop.Entry {
 	if strings.TrimSpace(query) == "" {
 		return entries
@@ -85,23 +95,71 @@ func Filter(entries []desktop.Entry, query string) []desktop.Entry {
 
 	type hit struct {
 		entry desktop.Entry
+		tier  int // 0: the name matched. 1: a description did.
 		score int
 	}
 
 	var hits []hit
 	for _, e := range entries {
 		if score, ok := Score(e.Name, query); ok {
-			hits = append(hits, hit{e, score})
+			hits = append(hits, hit{e, 0, score})
+		} else if describedBy(e, query) {
+			hits = append(hits, hit{e, 1, 0})
 		}
 	}
 
 	// Stable, so equal scores keep the alphabetical order desktop.Scan gave
 	// us. An unstable sort would let the list reshuffle between keystrokes.
-	slices.SortStableFunc(hits, func(a, b hit) int { return b.score - a.score })
+	slices.SortStableFunc(hits, func(a, b hit) int {
+		if a.tier != b.tier {
+			return a.tier - b.tier
+		}
+		return b.score - a.score
+	})
 
 	out := make([]desktop.Entry, len(hits))
 	for i, h := range hits {
 		out[i] = h.entry
 	}
 	return out
+}
+
+// MatchEntry reports whether query finds e, by name or by description: the
+// same rule as Filter, for the places that only need yes or no.
+func MatchEntry(e desktop.Entry, query string) bool {
+	return Match(e.Name, query) || describedBy(e, query)
+}
+
+// describedBy reports whether query appears in one of the fields that say
+// what an app is rather than what it is called: GenericName ("PipeWire
+// Graph"), Keywords ("Patchbay"), Categories ("Audio") and the program it
+// runs ("code" for "Visual Studio Code"). These are the fields rofi's drun
+// mode searches by default.
+//
+// It is a plain substring test, not fuzzy. Keyword lists are long, and
+// letters-in-order across all of them would match almost any query.
+func describedBy(e desktop.Entry, query string) bool {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return true
+	}
+	fields := []string{e.GenericName, program(e.Exec)}
+	fields = append(fields, e.Keywords...)
+	fields = append(fields, e.Categories...)
+	for _, f := range fields {
+		if f != "" && strings.Contains(strings.ToLower(f), q) {
+			return true
+		}
+	}
+	return false
+}
+
+// program is the name of the executable an Exec= line runs, without its
+// directory: "/usr/bin/code --new-window %F" gives "code".
+func program(execLine string) string {
+	argv, err := desktop.Command(execLine)
+	if err != nil {
+		return ""
+	}
+	return filepath.Base(argv[0])
 }

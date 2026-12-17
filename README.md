@@ -3,12 +3,15 @@
 A small rofi-style application launcher written in Go, for Arch Linux (X11 / i3).
 Type a few letters, press Enter, and your app opens.
 
-![apptray demo: fuzzy search, switching tabs, opening a category, pinning an app and tagging it into a new group](docs/demo.gif)
+![apptray demo: fuzzy search, a search by keyword, switching tabs, opening a category, pinning an app and tagging it into a new group](docs/demo.gif)
 
 - **Fuzzy search**: `fire` finds Firefox, `low` finds LibreOffice Writer
+- **Search by what an app does**, like rofi: `patch` finds qpwgraph, `browser` finds Firefox
 - **Three tabs**: Search, Categories (browse apps by group) and Power
 - **Pin your favorites** with `Ctrl+P`: they sit at the top, starred
 - **Tag apps into your own groups** with `Ctrl+T`, from the window itself
+- **Rebind the keys** in a config file if they clash with i3
+- **Themes**: Nord, Dracula, Gruvbox, Catppuccin and more, or your own colours
 - **Keyboard first**, and `Esc` always backs out one step
 
 ## Install
@@ -48,9 +51,14 @@ bindsym $mod+Shift+p exec --no-startup-id ~/.local/bin/apptray -mode power
 | `↑` `↓` | move the selection |
 | `Enter` or click | open the app, or go into the category |
 | `Tab` / `Shift+Tab` | next / previous tab (`←` `→` too, when the search box is empty) |
-| `Ctrl+P` | pin or unpin the selected app |
-| `Ctrl+T` | tag the selected app into a group |
+| `Ctrl+P` | pin or unpin the selected app ([rebindable](#settings-file)) |
+| `Ctrl+T` | tag the selected app into a group ([rebindable](#settings-file)) |
 | `Esc` | back one step: clear the search, leave the category, back to Search, then close |
+
+Typing matches app names first, letters in order (`fire`, `lw`). After those come apps
+whose description contains what you typed: their generic name ("PipeWire Graph"), their
+keywords ("Patchbay"), their categories ("Audio") or the program they run (`code`). This is
+the information rofi searches, read from each app's `.desktop` file.
 
 ## Pins and tags
 
@@ -65,22 +73,106 @@ group again.
 
 Pins and tags are saved as you make them, in `~/.local/state/apptray/state.json`.
 
-### Groups in a config file (optional)
+## Themes
 
-You can also define groups by hand, in `~/.config/apptray/apptray.conf`:
+Pick a theme in the [settings file](#settings-file):
+
+```ini
+[theme]
+name = nord
+```
+
+To try one without editing anything, run `apptray -theme dracula`.
+
+| | |
+|---|---|
+| <img src="docs/themes/dark.png" alt="the dark theme" width="400"><br>`dark` | <img src="docs/themes/light.png" alt="the light theme" width="400"><br>`light` |
+| <img src="docs/themes/black.png" alt="the black theme" width="400"><br>`black` | <img src="docs/themes/catppuccin-latte.png" alt="the catppuccin-latte theme" width="400"><br>`catppuccin-latte` |
+| <img src="docs/themes/catppuccin-mocha.png" alt="the catppuccin-mocha theme" width="400"><br>`catppuccin-mocha` | <img src="docs/themes/dracula.png" alt="the dracula theme" width="400"><br>`dracula` |
+| <img src="docs/themes/gruvbox.png" alt="the gruvbox theme" width="400"><br>`gruvbox` | <img src="docs/themes/nord.png" alt="the nord theme" width="400"><br>`nord` |
+| <img src="docs/themes/one-dark.png" alt="the one-dark theme" width="400"><br>`one-dark` | <img src="docs/themes/rose-pine.png" alt="the rose-pine theme" width="400"><br>`rose-pine` |
+| <img src="docs/themes/solarized-dark.png" alt="the solarized-dark theme" width="400"><br>`solarized-dark` | <img src="docs/themes/solarized-light.png" alt="the solarized-light theme" width="400"><br>`solarized-light` |
+| <img src="docs/themes/tokyo-night.png" alt="the tokyo-night theme" width="400"><br>`tokyo-night` |  |
+
+`default` (not shown) is Fyne's own look and follows your desktop's light or dark setting.
+It's what you get with no `[theme]` at all.
+
+### Your own theme
+
+Any colour line in `[theme]` overrides the theme you named, so you can tweak one colour or
+write a whole theme yourself:
+
+```ini
+[theme]
+name = gruvbox
+accent = #fe8019       # gruvbox, but with an orange accent
+```
+
+```ini
+[theme]
+name = custom          # optional: no name means you start from the default look
+mode = dark
+background = #000000
+surface = #161616
+text = #e6e6e6
+muted = #7a7a7a
+accent = #e86a33
+```
+
+| Setting | What it colours |
+|---|---|
+| `mode` | `dark` or `light` overall; `system` follows your desktop |
+| `background` | the window |
+| `surface` | the search box, the tab buttons, the lines between rows |
+| `text` | app names and the search text |
+| `muted` | the lighter text: counts, subtitles, the key hint |
+| `accent` | the selected row, the active tab and the search box outline |
+
+Colours are written `#rrggbb`, `#rgb`, or `#rrggbbaa` (with transparency). Text on the
+active tab turns black or white by itself, whichever reads better on your accent.
+
+## Settings file
+
+Everything here is optional. Create `~/.config/apptray/apptray.conf` with only the parts
+you want; apptray reads it each time it opens.
 
 ```ini
 [settings]
 tabs = bottom          # or "top"
+
+[keys]
+pin = alt+p            # default ctrl+p
+tag = ctrl+shift+t     # default ctrl+t
+
+[theme]
+name = nord            # see Themes above
 
 [groups]
 Work = slack; zoom; code
 Media = vlc; spotify
 ```
 
-The names on the right are app IDs: the `.desktop` filename without `.desktop`. To list
-them, run `ls /usr/share/applications ~/.local/share/applications`. Unlike tags added in
-the window, a config group *replaces* the app's own category.
+**`[keys]`** moves pin and tag off keys that i3 (or anything else) grabs first. A binding
+is modifiers and a key joined with `+`:
+
+- **Modifiers:** `ctrl`, `alt`, `super` and `shift`. i3's names `mod1` (Alt) and `mod4`
+  (Super) also work. At least one of ctrl, alt or super is needed, or the key would just
+  type into the search box.
+- **Keys:** a letter, a digit, or `f1`–`f12`.
+- If your i3 `$mod` is Alt or Super, i3 takes `$mod+` keys before apptray sees them, so
+  pick a combination i3 doesn't use.
+- `ctrl+z`, `y`, `v`, `c`, `x` and `a` are not allowed: the search box uses them for undo,
+  redo, copy, cut, paste and select all.
+
+A binding apptray can't read is skipped, the default is kept, and the window says the config
+has a problem. Run `apptray` in a terminal to see which line.
+
+**`[theme]`** picks the colours: see [Themes](#themes).
+
+**`[groups]`** defines groups by hand. The names on the right are app IDs: the `.desktop`
+filename without `.desktop` (to list them, run `ls /usr/share/applications
+~/.local/share/applications`). Unlike tags added in the window, a group defined here
+*replaces* the app's own category.
 
 ## When an app does not open
 
@@ -101,11 +193,12 @@ go test ./...             # run the tests
 The packages without a GUI (`desktop`, `search`, `config`, `store`, `launcher`) need nothing
 but Go, so their tests also run on macOS.
 
-The demo GIF is recorded by a test, which drives the real window headlessly. Re-record it
-after changing the UI:
+The demo GIF and the theme screenshots are recorded by a test, which drives the real window
+headlessly. Re-record them after changing the UI or adding a theme (themes live in
+`internal/config/theme.go`):
 
 ```bash
-APPTRAY_DEMO_GIF=docs/demo.gif go test ./internal/ui -run TestDemoGIF
+APPTRAY_DOCS=docs go test ./internal/ui -run TestDocs
 ```
 
 ```
