@@ -1,8 +1,11 @@
 package desktop
 
 import (
+	"os"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestCommand(t *testing.T) {
@@ -78,5 +81,29 @@ func TestCommandErrors(t *testing.T) {
 				t.Errorf("Command(%q) returned no error", tt.exec)
 			}
 		})
+	}
+}
+
+func TestLaunchLogsOutput(t *testing.T) {
+	// The child's own output has to land in the log, written by the child
+	// itself, so it survives apptray exiting right after Launch returns.
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	e := Entry{ID: "echoer", Exec: `sh -c "echo out; echo err >&2"`}
+	if err := e.Launch(); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+
+	// Launch does not wait for the app, so give it a moment to write.
+	var got string
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		b, _ := os.ReadFile(LaunchLogPath())
+		if got = string(b); strings.Contains(got, "out") && strings.Contains(got, "err") {
+			break
+		}
+	}
+	for _, want := range []string{"echoer:", "out", "err"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("launch log missing %q; got:\n%s", want, got)
+		}
 	}
 }

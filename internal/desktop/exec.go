@@ -3,9 +3,12 @@ package desktop
 import (
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // fieldCodes are the %-placeholders the desktop entry spec allows in Exec=.
@@ -92,6 +95,19 @@ func (e Entry) Launch() error {
 
 	cmd := exec.Command(argv[0], argv[1:]...)
 
+	// Send the app's output to a log file instead of /dev/null. An app that
+	// starts and then dies at once never gives apptray an error to show, so
+	// this file is the only place left to find out why.
+	//
+	// It must be an *os.File: the child then writes to the file directly. Any
+	// other io.Writer makes Go copy through a pipe from a goroutine in apptray,
+	// and that pipe breaks as soon as apptray exits, killing the app with it.
+	if log := openLaunchLog(); log != nil {
+		defer log.Close() // the child has its own copy of the descriptor
+		fmt.Fprintf(log, "\n%s %s: %q\n", time.Now().Format(time.RFC3339), e.ID, argv)
+		cmd.Stdout, cmd.Stderr = log, log
+	}
+
 	// Setsid puts the app in its own session. Without it the app is a child
 	// of apptray: it dies with us, or keeps our terminal alive, depending on
 	// how apptray was started. A launcher must outlive neither.
@@ -105,4 +121,37 @@ func (e Entry) Launch() error {
 	// leaving a zombie behind if the window happens to stay open.
 	go cmd.Wait()
 	return nil
+}
+
+// LaunchLogPath returns where launched apps' output goes:
+// $XDG_STATE_HOME/apptray/launch.log, falling back to
+// ~/.local/state/apptray/launch.log, or "" if neither can be determined.
+func LaunchLogPath() string {
+	dir := os.Getenv("XDG_STATE_HOME")
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		dir = filepath.Join(home, ".local", "state")
+	}
+	return filepath.Join(dir, "apptray", "launch.log")
+}
+
+// openLaunchLog opens the launch log for appending, creating it if needed.
+// It returns nil rather than an error: failing to log is never a reason not
+// to launch, so the app's output just goes to /dev/null as before.
+func openLaunchLog() *os.File {
+	path := LaunchLogPath()
+	if path == "" {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return nil
+	}
+	return f
 }

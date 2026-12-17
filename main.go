@@ -7,6 +7,7 @@ import (
 	"apptray/internal/config"
 	"apptray/internal/desktop"
 	"apptray/internal/launcher"
+	"apptray/internal/store"
 	"apptray/internal/ui"
 )
 
@@ -26,10 +27,17 @@ func main() {
 		log.Fatal(err)
 	}
 
+	// Pins and tags made on screen. Like the config, a missing file means
+	// nothing yet; a corrupt one is fatal rather than silently overwritten.
+	st, err := store.Load(store.DefaultPath())
+	if err != nil {
+		log.Fatalf("reading saved pins and tags: %v", err)
+	}
+
 	entries, err := desktop.Scan(desktop.DefaultDirs())
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	ui.Run(entries, cfg, tab)
+	ui.Run(entries, cfg, st, tab)
 }
