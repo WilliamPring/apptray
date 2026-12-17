@@ -11,9 +11,7 @@ import (
 	"fyne.io/fyne/v2/widget"
 
 	"apptray/internal/config"
-	"apptray/internal/desktop"
 	"apptray/internal/launcher"
-	"apptray/internal/store"
 )
 
 // searchEntry is a text entry that hands the navigation keys back to the
@@ -114,11 +112,11 @@ func (r *row) Tapped(*fyne.PointEvent) {
 }
 
 // Run opens the launcher window on startTab and blocks until it is closed.
-func Run(entries []desktop.Entry, cfg config.Config, st *store.Store, startTab launcher.Tab) {
+func Run(m launcher.Model, startTab launcher.Tab) {
 	a := app.New()
-	a.Settings().SetTheme(newTheme(cfg.Theme))
+	a.Settings().SetTheme(newTheme(m.Config.Theme))
 	w := a.NewWindow("apptray") // i3 will match on this title
-	build(w, entries, cfg, st, startTab)
+	build(w, m, startTab)
 	w.Resize(fyne.NewSize(600, 400))
 	w.CenterOnScreen()
 	w.ShowAndRun()
@@ -128,7 +126,8 @@ func Run(entries []desktop.Entry, cfg config.Config, st *store.Store, startTab l
 // focus and receives every key. It is separate from Run so the window can be
 // built without being shown: the README demo (demo_test.go) drives it with
 // Fyne's test driver and records what it draws.
-func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.Store, startTab launcher.Tab) *searchEntry {
+func build(w fyne.Window, m launcher.Model, startTab launcher.Tab) *searchEntry {
+	cfg, st := m.Config, m.Store
 	// The whole window is derived from these. Every key handler changes one
 	// of them and then calls refresh.
 	tab := startTab
@@ -148,7 +147,7 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 	// each other: a row's tap calls activate, activate refreshes the list.
 	var (
 		list     *widget.List
-		activate func()
+		activate func(inTerminal bool)
 		buttons  []*tabButton
 	)
 	input := newSearchEntry()
@@ -172,7 +171,7 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 				selected = i
 				list.Select(i)
 				w.Canvas().Focus(input) // keep typing working after a click
-				activate()
+				activate(false)
 			}
 		},
 	)
@@ -181,9 +180,9 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 	// The one place the list is rebuilt. Every handler below ends here.
 	refresh := func() {
 		if tagging != nil {
-			rows = launcher.TagRows(entries, cfg, st, tagging.ID, query)
+			rows = m.TagRows(tagging.ID, query)
 		} else {
-			rows = launcher.Rows(entries, cfg, st, tab, open, query)
+			rows = m.Rows(tab, open, query)
 		}
 		list.UnselectAll()
 		list.Refresh()
@@ -199,12 +198,17 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 			&widget.TextSegment{Text: fmt.Sprintf(" (%d)", len(rows)), Style: dimStyle},
 		}
 		setHint(fmt.Sprintf("Enter open · %s pin · %s tag · Tab switch · Esc back", cfg.Keys.Pin, cfg.Keys.Tag))
+		if tab == launcher.TabRun {
+			setHint("Enter run · Shift+Enter in a terminal · Tab switch · Esc back")
+		}
+		input.SetPlaceHolder(placeholder(tab))
 		if tagging != nil {
 			segments = []widget.RichTextSegment{&widget.TextSegment{
 				Text:  fmt.Sprintf("Tag %s: pick a group or type a new one", tagging.Title),
 				Style: widget.RichTextStyleInline,
 			}}
 			setHint("Enter add / remove · Esc cancel")
+			input.SetPlaceHolder("Group name...")
 		}
 		if status != "" {
 			segments = append(segments,
@@ -216,7 +220,7 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 
 		// Counts change as you tag (a new group adds a category), so the
 		// labels are rebuilt here rather than once at startup.
-		counts := launcher.Counts(entries, cfg, st)
+		counts := m.Counts()
 		for i, b := range buttons {
 			b.set(launcher.TabNames[i], counts[i], launcher.Tab(i) == tab)
 		}
@@ -246,7 +250,7 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 	// every caller goes on to change something else and refreshes then.
 	stopTagging := func() {
 		tagging = nil
-		input.SetPlaceHolder("Search apps...")
+		input.SetPlaceHolder(placeholder(tab))
 		input.SetText("") // fires OnChanged only if there was text
 	}
 
@@ -276,7 +280,9 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 
 	// Enter asks two questions, in order: do you have a Folder? then do you
 	// have a Run? The row answers; the window never asks what kind it is.
-	activate = func() {
+	// Shift+Enter (inTerminal) asks a third first: do you have a Terminal?
+	// Rows without one, such as apps, just do what Enter does.
+	activate = func(inTerminal bool) {
 		item, ok := current()
 		if !ok {
 			return
@@ -303,11 +309,15 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 			input.SetText("") // the query picked the group; inside it, start fresh
 			refresh()
 		case item.Run != nil:
-			if err := item.Run(); err != nil {
+			run := item.Run
+			if inTerminal && item.Terminal != nil {
+				run = item.Terminal
+			}
+			if err := run(); err != nil {
 				// Stay open and say why. Started from an i3 binding, stderr
 				// goes nowhere anyone will look, so the window says it too.
 				log.Printf("apptray: %v", err)
-				status = "Could not launch: " + err.Error()
+				status = "Could not start: " + err.Error()
 				refresh()
 				return
 			}
@@ -351,7 +361,6 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 			return
 		}
 		tagging = &item
-		input.SetPlaceHolder("Group name...")
 		input.SetText("")
 		status = ""
 		refresh()
@@ -382,7 +391,7 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 		case fyne.KeyEscape:
 			escape()
 		case fyne.KeyReturn, fyne.KeyEnter:
-			activate()
+			activate(shiftHeld())
 		case fyne.KeyDown:
 			move(1)
 		case fyne.KeyUp:
@@ -420,7 +429,6 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 		}
 		return true
 	}
-	input.SetPlaceHolder("Search apps...")
 	input.OnChanged = func(s string) {
 		query = s
 		status = "" // a message is about what you just did; typing moves on
@@ -456,6 +464,14 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 
 	refresh()
 	return input
+}
+
+// placeholder is the search box's hint while it is empty, per tab.
+func placeholder(tab launcher.Tab) string {
+	if tab == launcher.TabRun {
+		return "Run a command..."
+	}
+	return "Search apps..."
 }
 
 // pressed reports whether the shortcut Fyne delivered is the one k names.

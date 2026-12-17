@@ -55,7 +55,7 @@ func TestDocs(t *testing.T) {
 		w.Resize(fyne.NewSize(460, 300))
 		st := store.Memory()
 		st.TogglePin("code") // so the shot shows a star too
-		build(w, demoApps(), config.Default(), st, launcher.TabSearch)
+		build(w, demoModel(st), launcher.TabSearch)
 		writePNG(t, filepath.Join(dir, "themes", name+".png"), w.Canvas().Capture())
 		w.Close()
 	}
@@ -70,7 +70,7 @@ func recordDemo(t *testing.T, a fyne.App, out string) {
 	defer w.Close()
 
 	// A store in memory: recording the demo must not touch your real pins.
-	input := build(w, demoApps(), config.Default(), store.Memory(), launcher.TabSearch)
+	input := build(w, demoModel(store.Memory()), launcher.TabSearch)
 
 	var rec recorder
 	hold := func(cs int) { rec.frame(w.Canvas().Capture(), cs) }
@@ -97,6 +97,9 @@ func recordDemo(t *testing.T, a fyne.App, out string) {
 	typing("patch") // no name matches: qpwgraph is found by its keywords
 	key(fyne.KeyEscape, 60)
 
+	key(fyne.KeyTab, 100) // Run: programs on $PATH, like dmenu_run
+	typing("top")
+	key(fyne.KeyEscape, 40)
 	key(fyne.KeyTab, 120) // Categories
 	key(fyne.KeyDown, 40)
 	key(fyne.KeyReturn, 140) // drill into Games
@@ -112,8 +115,9 @@ func recordDemo(t *testing.T, a fyne.App, out string) {
 	typing("Work")
 	key(fyne.KeyReturn, 140) // "New group: Work"
 
-	key(fyne.KeyTab, 60) // Categories...
-	typing("wo")         // ...where Work is now a group of its own
+	key(fyne.KeyTab, 30) // Run...
+	key(fyne.KeyTab, 60) // ...Categories,
+	typing("wo")         // where Work is now a group of its own
 
 	f := create(t, out)
 	defer f.Close()
@@ -143,6 +147,17 @@ func create(t *testing.T, path string) *os.File {
 		t.Fatal(err)
 	}
 	return f
+}
+
+// demoModel is the demo's world: the apps below and a handful of programs,
+// with st for pins and history.
+func demoModel(st *store.Store) launcher.Model {
+	return launcher.Model{
+		Entries:  demoApps(),
+		Config:   config.Default(),
+		Store:    st,
+		Programs: []string{"btop", "git", "htop", "nvim", "ssh", "top", "vim"},
+	}
 }
 
 // demoApps is a believable menu, so the demo shows apptray rather than

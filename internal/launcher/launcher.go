@@ -1,6 +1,6 @@
-// Package launcher turns the installed apps and the user's config into rows,
-// whatever mode the window is in. It imports no GUI toolkit on purpose: the
-// whole model is testable without a display.
+// Package launcher turns the installed apps, the programs on $PATH and the
+// user's config into rows, whatever mode the window is in. It imports no GUI
+// toolkit on purpose: the whole model is testable without a display.
 package launcher
 
 import (
@@ -26,6 +26,7 @@ type Item struct {
 	Count    int          // categories only: how many apps are inside
 	Folder   string       // non-empty: Enter drills into this category
 	Run      func() error // non-nil: Enter performs this
+	Terminal func() error // non-nil: Shift+Enter performs this (a command, in a terminal)
 
 	// Apps only. ID is what pinning and tagging act on, so a row without one
 	// (a category, a power action) simply cannot be pinned or tagged.
@@ -36,14 +37,17 @@ type Item struct {
 // Tab is a mode: one of the entries in the tab strip.
 type Tab int
 
+// The order is the order of the strip. Run sits next to Search because both
+// are "type and go"; Power stays last, so a slip of the keys never lands on it.
 const (
 	TabSearch Tab = iota
+	TabRun
 	TabCategories
 	TabPower
 )
 
 // TabNames is indexed by Tab.
-var TabNames = []string{"Search", "Categories", "Power"}
+var TabNames = []string{"Search", "Run", "Categories", "Power"}
 
 // TabCount returns how many modes there are.
 func TabCount() int { return len(TabNames) }
@@ -59,19 +63,32 @@ func ParseTab(s string) (Tab, bool) {
 	return TabSearch, false
 }
 
+// Model is everything the rows are made from. Its zero value is not usable:
+// Store must be set (store.Memory() will do).
+type Model struct {
+	Entries  []desktop.Entry // installed apps, sorted by name
+	Config   config.Config
+	Store    *store.Store // pins, tags and run history made on screen
+	Programs []string     // executables on $PATH, sorted, for the Run tab
+}
+
 // Rows is the whole model. open is the category currently drilled into
-// ("" when we are not inside one). s holds what was pinned and tagged on
-// screen; its tags count as groups alongside the config's.
+// ("" when we are not inside one). The store's tags count as groups
+// alongside the config's.
 //
 //	TabSearch                     -> apps matching query; with no query,
-//	                                 every app, pinned ones first
+//	                                 every app, pinned ones first; with one,
+//	                                 a last row that runs it as a command
+//	TabRun                        -> commands run before, then programs on
+//	                                 $PATH (see runRows)
 //	TabCategories, open == ""     -> one row per group, filtered by GROUP NAME
 //	TabCategories, open == "Work" -> the apps in "Work", filtered by app name
 //	TabPower                      -> the power actions, filtered by title
 //
 // Rows never returns nil: "no matches" is an empty slice.
-func Rows(entries []desktop.Entry, c config.Config, s *store.Store, tab Tab, open, query string) []Item {
+func (m Model) Rows(tab Tab, open, query string) []Item {
 	items := []Item{}
+	entries, s := m.Entries, m.Store
 
 	switch {
 	case tab == TabSearch:
@@ -83,11 +100,20 @@ func Rows(entries []desktop.Entry, c config.Config, s *store.Store, tab Tab, ope
 			matched = pinnedFirst(matched, s)
 		}
 		for _, e := range matched {
-			items = append(items, appItem(e, c, s))
+			items = append(items, m.appItem(e))
+		}
+		// Whatever you typed can also be run as a command. Last, so it never
+		// takes Enter from an app that matched; alone when nothing did, so
+		// typing a command and pressing Enter just works, as in dmenu.
+		if line := strings.TrimSpace(query); line != "" {
+			items = append(items, m.commandItem(line))
 		}
 
+	case tab == TabRun:
+		items = m.runRows(query)
+
 	case tab == TabCategories && open == "":
-		byGroup := groupIndex(entries, c, s)
+		byGroup := m.groupIndex()
 		for _, name := range sortedKeys(byGroup) {
 			if !matches(name, query) {
 				continue
@@ -103,8 +129,8 @@ func Rows(entries []desktop.Entry, c config.Config, s *store.Store, tab Tab, ope
 		// Inside a category: entries arrive sorted by name from desktop.Scan,
 		// so filtering preserves that order.
 		for _, e := range entries {
-			if slices.Contains(groupsFor(e, c, s), open) && search.MatchEntry(e, query) {
-				items = append(items, appItem(e, c, s))
+			if slices.Contains(m.groupsFor(e), open) && search.MatchEntry(e, query) {
+				items = append(items, m.appItem(e))
 			}
 		}
 
@@ -121,10 +147,10 @@ func Rows(entries []desktop.Entry, c config.Config, s *store.Store, tab Tab, ope
 
 // Counts returns how many rows each tab holds for an empty query, indexed by
 // Tab. This is what the tab strip displays.
-func Counts(entries []desktop.Entry, c config.Config, s *store.Store) []int {
+func (m Model) Counts() []int {
 	counts := make([]int, TabCount())
 	for tab := range counts {
-		counts[tab] = len(Rows(entries, c, s, Tab(tab), "", ""))
+		counts[tab] = len(m.Rows(Tab(tab), "", ""))
 	}
 	return counts
 }
@@ -143,20 +169,21 @@ func Counts(entries []desktop.Entry, c config.Config, s *store.Store) []int {
 // row, so typing a fresh name and pressing Enter just works.
 //
 // Like Rows, TagRows never returns nil.
-func TagRows(entries []desktop.Entry, c config.Config, s *store.Store, id, query string) []Item {
+func (m Model) TagRows(id, query string) []Item {
+	s := m.Store
 	var app desktop.Entry
-	for _, e := range entries {
+	for _, e := range m.Entries {
 		if e.ID == id {
 			app = e
 			break
 		}
 	}
-	notFromStore := c.GroupsFor(app) // the groups a screen tag cannot undo
+	notFromStore := m.Config.GroupsFor(app) // the groups a screen tag cannot undo
 
 	items := []Item{}
 	name := strings.TrimSpace(query)
 	exact := false
-	byGroup := groupIndex(entries, c, s)
+	byGroup := m.groupIndex()
 	for _, group := range sortedKeys(byGroup) {
 		if !matches(group, query) {
 			continue
@@ -225,13 +252,13 @@ func stub(title, command string) Item {
 // and becomes a plain func() error, which is exactly the shape Item.Run wants.
 // No closure over the loop variable, and no need for Item to know what a
 // desktop entry is.
-func appItem(e desktop.Entry, c config.Config, s *store.Store) Item {
+func (m Model) appItem(e desktop.Entry) Item {
 	return Item{
 		Title:    e.Name,
-		Subtitle: strings.Join(groupsFor(e, c, s), ", "),
+		Subtitle: strings.Join(m.groupsFor(e), ", "),
 		Run:      e.Launch,
 		ID:       e.ID,
-		Pinned:   s.Pinned(e.ID),
+		Pinned:   m.Store.Pinned(e.ID),
 	}
 }
 
@@ -239,9 +266,9 @@ func appItem(e desktop.Entry, c config.Config, s *store.Store) Item {
 // else its category), then any tags added on screen. Screen tags add to the
 // list rather than replace it, so tagging Firefox "Favorites" leaves it in
 // Internet too.
-func groupsFor(e desktop.Entry, c config.Config, s *store.Store) []string {
-	groups := c.GroupsFor(e)
-	for _, g := range s.Tags(e.ID) {
+func (m Model) groupsFor(e desktop.Entry) []string {
+	groups := m.Config.GroupsFor(e)
+	for _, g := range m.Store.Tags(e.ID) {
 		if !slices.Contains(groups, g) {
 			groups = append(groups, g)
 		}
@@ -271,10 +298,10 @@ func pinnedFirst(entries []desktop.Entry, s *store.Store) []desktop.Entry {
 // groupIndex counts how many of entries fall into each group. Groups named in
 // the config but with nothing installed never appear, because the count is
 // built from the entries rather than from the config.
-func groupIndex(entries []desktop.Entry, c config.Config, s *store.Store) map[string]int {
+func (m Model) groupIndex() map[string]int {
 	byGroup := map[string]int{}
-	for _, e := range entries {
-		for _, name := range groupsFor(e, c, s) {
+	for _, e := range m.Entries {
+		for _, name := range m.groupsFor(e) {
 			byGroup[name]++
 		}
 	}

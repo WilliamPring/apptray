@@ -68,3 +68,23 @@ func TestTogglesUndo(t *testing.T) {
 		t.Error("a group left empty should be deleted")
 	}
 }
+
+func TestRunHistory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	s, _ := Load(path)
+	s.RecordRun("htop")
+	s.RecordRun("git status")
+	s.RecordRun("htop") // again: back to the front, not listed twice
+
+	again, _ := Load(path)
+	if got, want := again.Runs(), []string{"htop", "git status"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Runs() = %q, want %q", got, want)
+	}
+
+	for i := range maxRuns + 10 {
+		s.RecordRun(string(rune('a'+i%26)) + string(rune('a'+i/26)))
+	}
+	if n := len(s.Runs()); n != maxRuns {
+		t.Errorf("history holds %d commands, want it capped at %d", n, maxRuns)
+	}
+}

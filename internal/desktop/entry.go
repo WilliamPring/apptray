@@ -21,6 +21,7 @@ type Entry struct {
 	Type        string // "Application", "Link" or "Directory"
 	NoDisplay   bool   // true = app exists but must not appear in menus
 	Hidden      bool   // true = entry was "deleted" by the user/distro
+	Terminal    bool   // true = runs in a terminal (htop, nvim): Launch opens one
 
 	// Categories comes from "Categories=Network;WebBrowser;" in the file.
 	Categories []string
@@ -92,6 +93,8 @@ func ParseFile(path string) (Entry, error) {
 			e.NoDisplay = strings.TrimSpace(value) == "true"
 		case "Hidden":
 			e.Hidden = strings.TrimSpace(value) == "true"
+		case "Terminal":
+			e.Terminal = strings.TrimSpace(value) == "true"
 		case "Categories":
 			e.Categories = splitList(value)
 		}

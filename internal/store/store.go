@@ -1,5 +1,5 @@
-// Package store keeps what apptray learns on screen: the apps you pin and the
-// tags you add from the window.
+// Package store keeps what apptray learns on screen: the apps you pin, the
+// tags you add from the window and the commands you run.
 //
 // It is deliberately separate from internal/config. apptray.conf is yours: you
 // write it by hand, and apptray never rewrites it, so your comments and order
@@ -32,7 +32,12 @@ type Store struct {
 type data struct {
 	Pins []string            `json:"pins,omitempty"`
 	Tags map[string][]string `json:"tags,omitempty"`
+	Runs []string            `json:"runs,omitempty"` // commands run, most recent first
 }
+
+// maxRuns is how many commands the run history keeps. Old ones drop off the
+// end, so the file and the Run tab stay short.
+const maxRuns = 50
 
 // DefaultPath returns $XDG_STATE_HOME/apptray/state.json, falling back to
 // ~/.local/state/apptray/state.json, or "" if neither can be determined.
@@ -128,6 +133,24 @@ func (s *Store) ToggleTag(id, group string) (bool, error) {
 	}
 	s.data.Tags[group] = append(ids, id)
 	return true, s.save()
+}
+
+// Runs returns the commands run from the window, most recent first.
+func (s *Store) Runs() []string {
+	return slices.Clone(s.data.Runs) // a copy: callers must not edit the store
+}
+
+// RecordRun puts line at the front of the run history and saves. Running a
+// command again moves it back to the front rather than listing it twice.
+func (s *Store) RecordRun(line string) error {
+	if i := slices.Index(s.data.Runs, line); i >= 0 {
+		s.data.Runs = slices.Delete(s.data.Runs, i, i+1)
+	}
+	s.data.Runs = slices.Insert(s.data.Runs, 0, line)
+	if len(s.data.Runs) > maxRuns {
+		s.data.Runs = s.data.Runs[:maxRuns]
+	}
+	return s.save()
 }
 
 // save writes the whole file, atomically: into a temporary file next to it,

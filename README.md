@@ -3,11 +3,12 @@
 A small rofi-style application launcher written in Go, for Arch Linux (X11 / i3).
 Type a few letters, press Enter, and your app opens.
 
-![apptray demo: fuzzy search, a search by keyword, switching tabs, opening a category, pinning an app and tagging it into a new group](docs/demo.gif)
+![apptray demo: fuzzy search, a search by keyword, the Run tab, switching tabs, opening a category, pinning an app and tagging it into a new group](docs/demo.gif)
 
 - **Fuzzy search**: `fire` finds Firefox, `low` finds LibreOffice Writer
 - **Search by what an app does**, like rofi: `patch` finds qpwgraph, `browser` finds Firefox
-- **Three tabs**: Search, Categories (browse apps by group) and Power
+- **Four tabs**: Search, Run (any command, like dmenu_run), Categories and Power
+- **Run anything**: type a command and press Enter; `Shift+Enter` opens it in a terminal
 - **Pin your favorites** with `Ctrl+P`: they sit at the top, starred
 - **Tag apps into your own groups** with `Ctrl+T`, from the window itself
 - **Rebind the keys** in a config file if they clash with i3
@@ -33,7 +34,8 @@ Add to `~/.config/i3/config`, then reload it with `$mod+Shift+c`:
 for_window [title="^apptray$"] floating enable, border none, resize set 600 400, move position center
 bindsym $mod+d exec --no-startup-id ~/.local/bin/apptray
 
-# optional: open straight on the Power tab
+# optional: open straight on another tab
+bindsym $mod+Shift+d exec --no-startup-id ~/.local/bin/apptray -mode run
 bindsym $mod+Shift+p exec --no-startup-id ~/.local/bin/apptray -mode power
 ```
 
@@ -41,7 +43,7 @@ bindsym $mod+Shift+p exec --no-startup-id ~/.local/bin/apptray -mode power
 - Don't put it on `$mod+Shift+e`: by default i3 uses that key to exit i3.
 - The `^…$` anchors make the rule match apptray's window only, not a browser tab with
   "apptray" in its title.
-- `-mode` takes `search`, `categories` or `power`.
+- `-mode` takes `search`, `run`, `categories` or `power`.
 
 ## Keys
 
@@ -49,7 +51,8 @@ bindsym $mod+Shift+p exec --no-startup-id ~/.local/bin/apptray -mode power
 |---|---|
 | type | filter the list |
 | `↑` `↓` | move the selection |
-| `Enter` or click | open the app, or go into the category |
+| `Enter` or click | open the app, run the command, or go into the category |
+| `Shift+Enter` | run the command in a terminal |
 | `Tab` / `Shift+Tab` | next / previous tab (`←` `→` too, when the search box is empty) |
 | `Ctrl+P` | pin or unpin the selected app ([rebindable](#settings-file)) |
 | `Ctrl+T` | tag the selected app into a group ([rebindable](#settings-file)) |
@@ -59,6 +62,25 @@ Typing matches app names first, letters in order (`fire`, `lw`). After those com
 whose description contains what you typed: their generic name ("PipeWire Graph"), their
 keywords ("Patchbay"), their categories ("Audio") or the program they run (`code`). This is
 the information rofi searches, read from each app's `.desktop` file.
+
+## Running commands
+
+Anything you type in Search can also be run as a command: the last row is always
+`Run: what you typed`. When no app matches, it's the only row, so typing `xrandr --auto`
+and pressing Enter runs it, as in dmenu.
+
+The **Run** tab is for commands. It lists the ones you ran recently first, then every program
+on your `$PATH`, matched as you type. Commands run through `sh`, so pipes, quotes, `~` and
+`$VARS` work as in a terminal.
+
+**`Shift+Enter`** runs the command inside a terminal: for programs that draw in one, like
+`htop` or `nvim`, which would otherwise run with no window. apptray uses `$TERMINAL` if you
+set it, otherwise the first terminal it finds (alacritty, kitty, foot, wezterm,
+xfce4-terminal, gnome-terminal, konsole, xterm). Apps whose `.desktop` file says
+`Terminal=true` always open in a terminal.
+
+The 50 most recent commands are kept in `~/.local/state/apptray/state.json`, with pins and
+tags.
 
 ## Pins and tags
 
@@ -190,7 +212,7 @@ go run .                  # build and run
 go test ./...             # run the tests
 ```
 
-The packages without a GUI (`desktop`, `search`, `config`, `store`, `launcher`) need nothing
+The packages without a GUI (`desktop`, `search`, `config`, `store`, `spawn`, `launcher`) need nothing
 but Go, so their tests also run on macOS.
 
 The demo GIF and the theme screenshots are recorded by a test, which drives the real window
@@ -204,9 +226,10 @@ APPTRAY_DOCS=docs go test ./internal/ui -run TestDocs
 ```
 main.go                 wiring only
 internal/desktop/       parse and scan .desktop files, launch apps
+internal/spawn/         start programs detached, terminals, programs on $PATH
 internal/search/        fuzzy matching
 internal/config/        ~/.config/apptray/apptray.conf
-internal/store/         pins and tags made in the window
+internal/store/         pins, tags and run history made in the window
 internal/launcher/      the rows each tab shows (no GUI imports)
 internal/ui/            the Fyne window
 ```
