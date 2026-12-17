@@ -1,0 +1,159 @@
+// Package wm talks to the window manager: which windows are open, and
+// focusing one. It speaks to i3 (and sway, which shares i3's protocol)
+// through i3-msg / swaymsg, which ship with them.
+package wm
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+)
+
+// Window is one open window, as the Windows tab shows it.
+type Window struct {
+	ID        int64  // i3's container id: what Focus takes
+	Title     string // "README.md - Code"
+	Class     string // the app: X11 WM_CLASS ("Code"), or a Wayland app_id under sway
+	Workspace string // "1", "web", or "scratchpad"
+	Focused   bool   // the window that had focus when apptray asked
+}
+
+// msgCommand is i3-msg, or swaymsg under sway: sway sets $SWAYSOCK, and its
+// i3-msg, if installed at all, would talk to the wrong socket.
+func msgCommand() string {
+	if os.Getenv("SWAYSOCK") != "" {
+		return "swaymsg"
+	}
+	return "i3-msg"
+}
+
+// List returns the open windows, most recently used first, except for the
+// focused window, which comes last: it is the one you were just in, so the
+// one you least likely want to switch to. The first window is therefore the
+// one before it, as with Alt-Tab. Windows titled "apptray" are left out, so
+// the launcher never lists itself.
+//
+// It returns an error when no i3 or sway is running to ask.
+func List() ([]Window, error) {
+	out, err := exec.Command(msgCommand(), "-t", "get_tree").Output()
+	if err != nil {
+		return nil, fmt.Errorf("asking the window manager for its windows: %w", err)
+	}
+	windows, err := parseTree(out)
+	if err != nil {
+		return nil, err
+	}
+	return focusedLast(windows), nil
+}
+
+// Focus switches to the window with i3 container id, changing workspace if
+// it has to.
+func Focus(id int64) error {
+	out, err := exec.Command(msgCommand(), fmt.Sprintf("[con_id=%d] focus", id)).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("focusing window: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// node is the part of i3's layout tree we read. Everything is a node: the
+// root, outputs (monitors), workspaces, split containers and windows.
+type node struct {
+	ID         int64  `json:"id"`
+	Type       string `json:"type"` // "root", "output", "workspace", "con", "floating_con", "dockarea"
+	Name       string `json:"name"` // a window's title, a workspace's name
+	Focused    bool   `json:"focused"`
+	Window     *int64 `json:"window"` // the X11 window id; null for containers
+	AppID      string `json:"app_id"` // sway's Wayland windows have this instead
+	Properties struct {
+		Class string `json:"class"`
+	} `json:"window_properties"`
+	Nodes         []node  `json:"nodes"`
+	FloatingNodes []node  `json:"floating_nodes"`
+	Focus         []int64 `json:"focus"` // child ids, most recently focused first
+}
+
+// isWindow reports whether n is an application window rather than a
+// container that holds them.
+func (n node) isWindow() bool {
+	return (n.Window != nil && *n.Window != 0) || n.AppID != ""
+}
+
+// parseTree reads i3's get_tree reply and returns the windows in it, most
+// recently used first.
+//
+// i3 keeps no global history, but every container lists its children in the
+// order they last had focus. Walking the tree in that order gives the windows
+// of the workspace you are on, most recent first, then those of the
+// workspace you were on before it, and so on: close to true recency, and
+// exactly right for the common case of hopping between two workspaces.
+func parseTree(data []byte) ([]Window, error) {
+	var root node
+	if err := json.Unmarshal(data, &root); err != nil {
+		return nil, fmt.Errorf("reading the window manager's reply: %w", err)
+	}
+	var windows []Window
+	var walk func(n node, workspace string)
+	walk = func(n node, workspace string) {
+		switch n.Type {
+		case "dockarea":
+			return // i3bar and other docks: not windows you switch to
+		case "workspace":
+			workspace = n.Name
+			if workspace == "__i3_scratch" {
+				workspace = "scratchpad"
+			}
+		}
+		if n.isWindow() {
+			class := n.Properties.Class
+			if class == "" {
+				class = n.AppID
+			}
+			if n.Name != "apptray" {
+				windows = append(windows, Window{n.ID, n.Name, class, workspace, n.Focused})
+			}
+			return
+		}
+		for _, child := range byFocus(n) {
+			walk(child, workspace)
+		}
+	}
+	walk(root, "")
+	if root.Type == "" {
+		return nil, errors.New("reading the window manager's reply: not a layout tree")
+	}
+	return windows, nil
+}
+
+// byFocus returns n's children, tiled and floating alike, most recently
+// focused first. Children missing from n.Focus keep their tree order after
+// the rest.
+func byFocus(n node) []node {
+	children := append(slices.Clone(n.Nodes), n.FloatingNodes...)
+	rank := func(c node) int {
+		if i := slices.Index(n.Focus, c.ID); i >= 0 {
+			return i
+		}
+		return len(n.Focus)
+	}
+	slices.SortStableFunc(children, func(a, b node) int { return rank(a) - rank(b) })
+	return children
+}
+
+// focusedLast moves the focused window to the end, keeping the others in order.
+func focusedLast(windows []Window) []Window {
+	out := make([]Window, 0, len(windows))
+	var focused []Window
+	for _, w := range windows {
+		if w.Focused {
+			focused = append(focused, w)
+		} else {
+			out = append(out, w)
+		}
+	}
+	return append(out, focused...)
+}

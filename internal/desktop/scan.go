@@ -9,18 +9,54 @@ import (
 	"strings"
 )
 
-// DefaultDirs returns the folders where Linux keeps .desktop files.
+// DefaultDirs returns the folders where Linux keeps .desktop files, highest
+// priority first: Scan keeps the first entry it sees for a given ID, and a
+// user's copy of an app is meant to override the system one.
 //
-// The per-user folder comes first on purpose: Scan keeps the first entry it sees
-// for a given ID, and a user's copy of an app is meant to override the system one.
+// They are the XDG base directories, each with "applications" appended:
+//
+//  1. $XDG_DATA_HOME, default ~/.local/share: apps you installed yourself
+//  2. every folder in $XDG_DATA_DIRS, default /usr/local/share:/usr/share
+//  3. the Flatpak and Snap folders, in case the session never added them to
+//     $XDG_DATA_DIRS (a common gap when X is started with startx, which skips
+//     the login scripts that do)
+//
+// A folder listed twice is kept once, at its first, highest-priority place.
+// Folders that do not exist are fine: Scan skips them.
 func DefaultDirs() []string {
-	var dirs []string
+	home, _ := os.UserHomeDir() // "" if unknown: the home-based folders drop out
 
-	// Per-user apps. If we can't find the home dir, just skip this one.
-	if home, err := os.UserHomeDir(); err == nil {
-		dirs = append(dirs, filepath.Join(home, ".local", "share", "applications"))
+	var bases []string
+	if dataHome := os.Getenv("XDG_DATA_HOME"); dataHome != "" {
+		bases = append(bases, dataHome)
+	} else if home != "" {
+		bases = append(bases, filepath.Join(home, ".local", "share"))
 	}
-	return append(dirs, "/usr/share/applications")
+	dataDirs := os.Getenv("XDG_DATA_DIRS")
+	if dataDirs == "" {
+		dataDirs = "/usr/local/share:/usr/share"
+	}
+	bases = append(bases, filepath.SplitList(dataDirs)...)
+	if home != "" {
+		bases = append(bases, filepath.Join(home, ".local", "share", "flatpak", "exports", "share"))
+	}
+	bases = append(bases, "/var/lib/flatpak/exports/share")
+
+	var dirs []string
+	seen := map[string]bool{}
+	add := func(dir string) {
+		if dir = filepath.Clean(dir); !seen[dir] {
+			seen[dir] = true
+			dirs = append(dirs, dir)
+		}
+	}
+	for _, base := range bases {
+		if base != "" {
+			add(filepath.Join(base, "applications"))
+		}
+	}
+	add("/var/lib/snapd/desktop/applications") // Snap's, not under a share/ folder
+	return dirs
 }
 
 // Scan parses every .desktop file in dirs and returns the entries sorted by name.

@@ -15,8 +15,9 @@ type Shortcut struct {
 	Key                     string // upper case, as Fyne names keys: "P", "F2", "1"
 }
 
-// Keys holds the rebindable shortcuts. Tab, the arrows, Enter and Esc are
-// fixed: they are what make the launcher feel like rofi.
+// Keys holds the rebindable shortcuts. Tab, the arrows, Enter, Esc and
+// Ctrl+N/P/J/K (move the selection) are fixed: they are what make the
+// launcher feel like rofi. A binding here wins over Ctrl+N/P/J/K, though.
 type Keys struct {
 	Pin Shortcut // pin or unpin the selected app
 	Tag Shortcut // tag the selected app into a group
@@ -25,7 +26,7 @@ type Keys struct {
 // DefaultKeys returns the shortcuts used when [keys] does not set them.
 func DefaultKeys() Keys {
 	return Keys{
-		Pin: Shortcut{Ctrl: true, Key: "P"},
+		Pin: Shortcut{Ctrl: true, Key: "S"}, // S for star; Ctrl+P moves up, as in rofi
 		Tag: Shortcut{Ctrl: true, Key: "T"},
 	}
 }

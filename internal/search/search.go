@@ -89,6 +89,15 @@ func isBoundary(r rune) bool {
 // Without the tiers, typing "fire" could put an app whose keywords mention
 // fire above Firefox itself.
 func Filter(entries []desktop.Entry, query string) []desktop.Entry {
+	return FilterBoosted(entries, query, nil)
+}
+
+// FilterBoosted is Filter with a bonus added to each match's score, within
+// its tier: how apptray ranks the apps you use above the ones you don't.
+// Keep the bonus small next to Score's numbers, so it settles near-ties
+// ("c": the Code you open daily over Chromium) without overturning a much
+// better match. A nil boost is Filter.
+func FilterBoosted(entries []desktop.Entry, query string, boost func(desktop.Entry) int) []desktop.Entry {
 	if strings.TrimSpace(query) == "" {
 		return entries
 	}
@@ -101,10 +110,14 @@ func Filter(entries []desktop.Entry, query string) []desktop.Entry {
 
 	var hits []hit
 	for _, e := range entries {
+		bonus := 0
+		if boost != nil {
+			bonus = boost(e)
+		}
 		if score, ok := Score(e.Name, query); ok {
-			hits = append(hits, hit{e, 0, score})
+			hits = append(hits, hit{e, 0, score + bonus})
 		} else if describedBy(e, query) {
-			hits = append(hits, hit{e, 1, 0})
+			hits = append(hits, hit{e, 1, bonus})
 		}
 	}
 
@@ -131,27 +144,39 @@ func MatchEntry(e desktop.Entry, query string) bool {
 }
 
 // describedBy reports whether query appears in one of the fields that say
-// what an app is rather than what it is called: GenericName ("PipeWire
-// Graph"), Keywords ("Patchbay"), Categories ("Audio") and the program it
-// runs ("code" for "Visual Studio Code"). These are the fields rofi's drun
-// mode searches by default.
+// what an app is rather than what it is called. See Describes.
+func describedBy(e desktop.Entry, query string) bool {
+	if strings.TrimSpace(query) == "" {
+		return true
+	}
+	return Describes(e, query) != ""
+}
+
+// Describes returns the field of e that query appears in, among the ones
+// that say what an app is rather than what it is called: GenericName
+// ("PipeWire Graph"), Keywords ("Patchbay"), Categories ("Audio") and the
+// program it runs ("code" for "Visual Studio Code"). These are the fields
+// rofi's drun mode searches by default. It returns "" when none matches.
+//
+// The launcher shows the result next to an app found this way, so you can
+// see why "patch" brought up qpwgraph.
 //
 // It is a plain substring test, not fuzzy. Keyword lists are long, and
 // letters-in-order across all of them would match almost any query.
-func describedBy(e desktop.Entry, query string) bool {
+func Describes(e desktop.Entry, query string) string {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
-		return true
+		return ""
 	}
 	fields := []string{e.GenericName, program(e.Exec)}
 	fields = append(fields, e.Keywords...)
 	fields = append(fields, e.Categories...)
 	for _, f := range fields {
 		if f != "" && strings.Contains(strings.ToLower(f), q) {
-			return true
+			return f
 		}
 	}
-	return false
+	return ""
 }
 
 // program is the name of the executable an Exec= line runs, without its

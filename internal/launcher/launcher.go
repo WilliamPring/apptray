@@ -1,6 +1,6 @@
-// Package launcher turns the installed apps and the user's config into rows,
-// whatever mode the window is in. It imports no GUI toolkit on purpose: the
-// whole model is testable without a display.
+// Package launcher turns the open windows, the installed apps, the programs
+// on $PATH and the user's config into rows, whatever tab the window is on. It imports no GUI
+// toolkit on purpose: the whole model is testable without a display.
 package launcher
 
 import (
@@ -8,11 +8,25 @@ import (
 	"log"
 	"slices"
 	"strings"
+	"time"
 
 	"apptray/internal/config"
 	"apptray/internal/desktop"
 	"apptray/internal/search"
 	"apptray/internal/store"
+	"apptray/internal/wm"
+)
+
+// Kind says what a row is, for the one thing the UI draws differently: the
+// mark in front of the title. Behaviour never depends on it; that is what
+// Folder, Run and Terminal are for.
+type Kind int
+
+const (
+	KindApp     Kind = iota // an installed app
+	KindWindow              // an open window: Enter switches to it
+	KindCommand             // a command line: Enter runs it
+	KindGroup               // a group in Browse, or one to tag into
 )
 
 // Item is one row in the list, whatever mode produced it.
@@ -22,10 +36,13 @@ import (
 // ask what kind of row it is holding.
 type Item struct {
 	Title    string       // "Firefox", "Internet", "Reboot"
+	Detail   string       // shown lighter, after the title: an app's generic name ("Web Browser")
 	Subtitle string       // app: its groups. category: "". power: the command.
 	Count    int          // categories only: how many apps are inside
 	Folder   string       // non-empty: Enter drills into this category
 	Run      func() error // non-nil: Enter performs this
+	Terminal func() error // non-nil: Shift+Enter performs this (a command, in a terminal)
+	Kind     Kind
 
 	// Apps only. ID is what pinning and tagging act on, so a row without one
 	// (a category, a power action) simply cannot be pinned or tagged.
@@ -33,61 +50,123 @@ type Item struct {
 	Pinned bool
 }
 
-// Tab is a mode: one of the entries in the tab strip.
+// Tab is one of the entries in the tab strip.
 type Tab int
 
+// The order is the order of the strip. Search is where everything is
+// (windows, apps, commands); the other tabs are narrower views of it.
+// Windows comes straight after Search: switching windows is what you do
+// most, one Tab away.
 const (
 	TabSearch Tab = iota
-	TabCategories
-	TabPower
+	TabWindows
+	TabBrowse
 )
 
 // TabNames is indexed by Tab.
-var TabNames = []string{"Search", "Categories", "Power"}
+var TabNames = []string{"Search", "Windows", "Browse"}
 
-// TabCount returns how many modes there are.
+// TabCount returns how many tabs there are.
 func TabCount() int { return len(TabNames) }
 
-// ParseTab maps a -mode flag value to a Tab, case-insensitively.
-// ok is false for anything that is not a mode name.
-func ParseTab(s string) (Tab, bool) {
-	for i, name := range TabNames {
-		if strings.EqualFold(strings.TrimSpace(s), name) {
-			return Tab(i), true
-		}
+// CommandPrefix starts a query that is a command to run rather than a search:
+// ">htop". It is how Search does what dmenu_run does.
+const CommandPrefix = ">"
+
+// IsCommand reports whether query is a command line (see CommandPrefix).
+func IsCommand(query string) bool { return strings.HasPrefix(query, CommandPrefix) }
+
+// ParseMode maps a -mode flag value to the tab to open on and the text to
+// start the search box with, case-insensitively:
+//
+//	search            -> Search
+//	windows           -> Windows
+//	browse/categories -> Browse ("categories" is the old name)
+//	run               -> Search, with ">" typed: the command runner
+//
+// ok is false for anything else.
+func ParseMode(s string) (tab Tab, query string, ok bool) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "search":
+		return TabSearch, "", true
+	case "windows":
+		return TabWindows, "", true
+	case "browse", "categories":
+		return TabBrowse, "", true
+	case "run":
+		return TabSearch, CommandPrefix, true
 	}
-	return TabSearch, false
+	return TabSearch, "", false
 }
 
-// Rows is the whole model. open is the category currently drilled into
-// ("" when we are not inside one). s holds what was pinned and tagged on
-// screen; its tags count as groups alongside the config's.
+// Model is everything the rows are made from. Its zero value is not usable:
+// Store must be set (store.Memory() will do).
+type Model struct {
+	Entries  []desktop.Entry // installed apps, sorted by name
+	Config   config.Config
+	Store    *store.Store // pins, tags and run history made on screen
+	Programs []string     // executables on $PATH, sorted, for ">" commands
+	Windows  []wm.Window  // open windows, most recent first; empty outside i3/sway
+}
+
+// Rows is the whole model. open is the group currently drilled into in
+// Browse ("" when we are not inside one). The store's tags count as groups
+// alongside the config's.
 //
-//	TabSearch                     -> apps matching query; with no query,
-//	                                 every app, pinned ones first
-//	TabCategories, open == ""     -> one row per group, filtered by GROUP NAME
-//	TabCategories, open == "Work" -> the apps in "Work", filtered by app name
-//	TabPower                      -> the power actions, filtered by title
+//	TabSearch, query ">..."   -> a command to run (see runRows)
+//	TabSearch                 -> open windows that match, then apps that
+//	                             match, the ones you use most ranked higher,
+//	                             then a last row running query as a command;
+//	                             with no query: every window, most recent
+//	                             first, then pinned apps, the most used, the
+//	                             rest
+//	TabWindows                -> open windows, by title or app (see windowRows)
+//	TabBrowse, open == ""     -> one row per group, filtered by GROUP NAME
+//	TabBrowse, open == "Work" -> the apps in "Work", filtered by app name
 //
 // Rows never returns nil: "no matches" is an empty slice.
-func Rows(entries []desktop.Entry, c config.Config, s *store.Store, tab Tab, open, query string) []Item {
+func (m Model) Rows(tab Tab, open, query string) []Item {
 	items := []Item{}
+	entries, s := m.Entries, m.Store
 
 	switch {
+	case tab == TabSearch && IsCommand(query):
+		items = m.runRows(strings.TrimPrefix(query, CommandPrefix))
+
 	case tab == TabSearch:
-		matched := search.Filter(entries, query)
-		if strings.TrimSpace(query) == "" {
-			// Pins lead only the unfiltered list. Once you type, the best
-			// match wins: a pinned app that barely matches should not sit
-			// above the one you are spelling out.
-			matched = pinnedFirst(matched, s)
-		}
-		for _, e := range matched {
-			items = append(items, appItem(e, c, s))
+		// Windows first: when Firefox is already open, typing "fire" most
+		// likely means "take me there". Down, Enter opens a new one.
+		for _, w := range m.Windows {
+			if windowMatches(w, query) {
+				items = append(items, windowItem(w))
+			}
 		}
 
-	case tab == TabCategories && open == "":
-		byGroup := groupIndex(entries, c, s)
+		now := time.Now()
+		matched := search.FilterBoosted(entries, query, func(e desktop.Entry) int {
+			return usageBonus(s.Frecency(e.ID, now))
+		})
+		if strings.TrimSpace(query) == "" {
+			// Pins lead only the unfiltered list, then what you use most.
+			// Once you type, the best match wins: a pinned app that barely
+			// matches should not sit above the one you are spelling out.
+			matched = pinnedFirst(mostUsedFirst(matched, s, now), s)
+		}
+		for _, e := range matched {
+			items = append(items, m.appItem(e, query))
+		}
+		// Whatever you typed can also be run as a command. Last, so it never
+		// takes Enter from an app that matched; alone when nothing did, so
+		// typing a command and pressing Enter just works, as in dmenu.
+		if line := strings.TrimSpace(query); line != "" {
+			items = append(items, m.commandItem(line))
+		}
+
+	case tab == TabWindows:
+		items = m.windowRows(query)
+
+	case tab == TabBrowse && open == "":
+		byGroup := m.groupIndex()
 		for _, name := range sortedKeys(byGroup) {
 			if !matches(name, query) {
 				continue
@@ -96,22 +175,16 @@ func Rows(entries []desktop.Entry, c config.Config, s *store.Store, tab Tab, ope
 				Title:  name,
 				Count:  byGroup[name],
 				Folder: name, // non-empty, so Enter drills in
+				Kind:   KindGroup,
 			})
 		}
 
-	case tab == TabCategories:
-		// Inside a category: entries arrive sorted by name from desktop.Scan,
+	case tab == TabBrowse:
+		// Inside a group: entries arrive sorted by name from desktop.Scan,
 		// so filtering preserves that order.
 		for _, e := range entries {
-			if slices.Contains(groupsFor(e, c, s), open) && search.MatchEntry(e, query) {
-				items = append(items, appItem(e, c, s))
-			}
-		}
-
-	case tab == TabPower:
-		for _, item := range Power() {
-			if matches(item.Title, query) {
-				items = append(items, item)
+			if slices.Contains(m.groupsFor(e), open) && search.MatchEntry(e, query) {
+				items = append(items, m.appItem(e, query))
 			}
 		}
 	}
@@ -119,14 +192,23 @@ func Rows(entries []desktop.Entry, c config.Config, s *store.Store, tab Tab, ope
 	return items
 }
 
-// Counts returns how many rows each tab holds for an empty query, indexed by
-// Tab. This is what the tab strip displays.
-func Counts(entries []desktop.Entry, c config.Config, s *store.Store) []int {
-	counts := make([]int, TabCount())
-	for tab := range counts {
-		counts[tab] = len(Rows(entries, c, s, Tab(tab), "", ""))
+// Empty is what the list says when Rows returned nothing, so an empty list
+// never looks like a broken one.
+func (m Model) Empty(tab Tab, open, query string) string {
+	q := strings.TrimSpace(query)
+	switch {
+	case tab == TabWindows && len(m.Windows) == 0:
+		return "No open windows found. Switching windows needs i3 or sway."
+	case tab == TabWindows:
+		return fmt.Sprintf("No window matches %q", q)
+	case tab == TabBrowse && open != "":
+		return fmt.Sprintf("Nothing in %s matches %q", open, q)
+	case tab == TabBrowse && q != "":
+		return fmt.Sprintf("No group matches %q", q)
+	case tab == TabSearch && IsCommand(query):
+		return "Type a command to run"
 	}
-	return counts
+	return "Nothing here yet"
 }
 
 // TagRows is what the list shows while tagging the app id: the groups it
@@ -143,26 +225,27 @@ func Counts(entries []desktop.Entry, c config.Config, s *store.Store) []int {
 // row, so typing a fresh name and pressing Enter just works.
 //
 // Like Rows, TagRows never returns nil.
-func TagRows(entries []desktop.Entry, c config.Config, s *store.Store, id, query string) []Item {
+func (m Model) TagRows(id, query string) []Item {
+	s := m.Store
 	var app desktop.Entry
-	for _, e := range entries {
+	for _, e := range m.Entries {
 		if e.ID == id {
 			app = e
 			break
 		}
 	}
-	notFromStore := c.GroupsFor(app) // the groups a screen tag cannot undo
+	notFromStore := m.Config.GroupsFor(app) // the groups a screen tag cannot undo
 
 	items := []Item{}
 	name := strings.TrimSpace(query)
 	exact := false
-	byGroup := groupIndex(entries, c, s)
+	byGroup := m.groupIndex()
 	for _, group := range sortedKeys(byGroup) {
 		if !matches(group, query) {
 			continue
 		}
 		exact = exact || strings.EqualFold(group, name)
-		item := Item{Title: group, Subtitle: AppCount(byGroup[group])}
+		item := Item{Title: group, Subtitle: AppCount(byGroup[group]), Kind: KindGroup}
 		switch {
 		case s.HasTag(id, group):
 			item.Subtitle = "tagged · Enter removes"
@@ -176,7 +259,7 @@ func TagRows(entries []desktop.Entry, c config.Config, s *store.Store, id, query
 	}
 
 	if name != "" && !exact {
-		items = append(items, Item{Title: "New group: " + name, Run: toggleTag(s, id, name)})
+		items = append(items, Item{Title: "New group: " + name, Run: toggleTag(s, id, name), Kind: KindGroup})
 	}
 	return items
 }
@@ -196,42 +279,42 @@ func toggleTag(s *store.Store, id, group string) func() error {
 	}
 }
 
-// Power returns the power actions, least destructive first.
+// appItem renders one app as a row. Its Run launches the app and then
+// remembers the launch, which is what ranks used apps higher next time.
 //
-// For now each Run only logs what it would do. Wiring up the real commands
-// waits until navigation is proven, so a stray Enter cannot reboot the machine.
-func Power() []Item {
-	return []Item{
-		stub("Lock", "loginctl lock-session"),
-		stub("Reboot", "systemctl reboot"),
-		stub("Poweroff", "systemctl poweroff"),
+// Like rofi, the row shows the app's generic name after its own, lighter:
+// "qpwgraph  PipeWire Graph" says what an unfamiliar name is. And when query
+// found the app by something the row doesn't show, a keyword or a category,
+// the subtitle says so, so "patch" bringing up qpwgraph makes sense:
+// "matches Patchbay · Media".
+func (m Model) appItem(e desktop.Entry, query string) Item {
+	detail := e.GenericName
+	if strings.EqualFold(detail, e.Name) {
+		detail = "" // "Firefox  Firefox" says nothing
 	}
-}
-
-func stub(title, command string) Item {
-	return Item{
-		Title:    title,
-		Subtitle: command,
-		Run: func() error {
-			log.Printf("apptray: would run %q", command)
-			return nil
-		},
+	subtitle := strings.Join(m.groupsFor(e), ", ")
+	if !search.Match(e.Name, query) {
+		if why := search.Describes(e, query); why != "" && why != detail {
+			subtitle = "matches " + why + " · " + subtitle
+		}
 	}
-}
-
-// appItem renders one app as a row.
-//
-// e.Launch is a *method value*: it captures this entry's copy of the receiver
-// and becomes a plain func() error, which is exactly the shape Item.Run wants.
-// No closure over the loop variable, and no need for Item to know what a
-// desktop entry is.
-func appItem(e desktop.Entry, c config.Config, s *store.Store) Item {
 	return Item{
 		Title:    e.Name,
-		Subtitle: strings.Join(groupsFor(e, c, s), ", "),
-		Run:      e.Launch,
-		ID:       e.ID,
-		Pinned:   s.Pinned(e.ID),
+		Detail:   detail,
+		Subtitle: subtitle,
+		Run: func() error {
+			if err := e.Launch(); err != nil {
+				return err
+			}
+			// The app is already running; failing to remember the launch is
+			// no reason to keep the window open and report a failure.
+			if err := m.Store.RecordLaunch(e.ID, time.Now()); err != nil {
+				log.Printf("apptray: saving launch history: %v", err)
+			}
+			return nil
+		},
+		ID:     e.ID,
+		Pinned: m.Store.Pinned(e.ID),
 	}
 }
 
@@ -239,14 +322,33 @@ func appItem(e desktop.Entry, c config.Config, s *store.Store) Item {
 // else its category), then any tags added on screen. Screen tags add to the
 // list rather than replace it, so tagging Firefox "Favorites" leaves it in
 // Internet too.
-func groupsFor(e desktop.Entry, c config.Config, s *store.Store) []string {
-	groups := c.GroupsFor(e)
-	for _, g := range s.Tags(e.ID) {
+func (m Model) groupsFor(e desktop.Entry) []string {
+	groups := m.Config.GroupsFor(e)
+	for _, g := range m.Store.Tags(e.ID) {
 		if !slices.Contains(groups, g) {
 			groups = append(groups, g)
 		}
 	}
 	return groups
+}
+
+// usageBonus turns a frecency score into a search bonus. Capped, and small
+// next to search.Score's numbers: a few launches this week are worth about
+// one word-start match, so use settles near-ties and never buries the app
+// you are spelling out.
+func usageBonus(frecency int) int {
+	return min(frecency/40, 25)
+}
+
+// mostUsedFirst orders entries by frecency, most used first. The sort is
+// stable, so apps never launched keep their alphabetical order after the
+// rest. Like pinnedFirst, it builds a new slice.
+func mostUsedFirst(entries []desktop.Entry, s *store.Store, now time.Time) []desktop.Entry {
+	out := slices.Clone(entries)
+	slices.SortStableFunc(out, func(a, b desktop.Entry) int {
+		return s.Frecency(b.ID, now) - s.Frecency(a.ID, now)
+	})
+	return out
 }
 
 // pinnedFirst moves pinned apps to the front, keeping the order within each
@@ -271,10 +373,10 @@ func pinnedFirst(entries []desktop.Entry, s *store.Store) []desktop.Entry {
 // groupIndex counts how many of entries fall into each group. Groups named in
 // the config but with nothing installed never appear, because the count is
 // built from the entries rather than from the config.
-func groupIndex(entries []desktop.Entry, c config.Config, s *store.Store) map[string]int {
+func (m Model) groupIndex() map[string]int {
 	byGroup := map[string]int{}
-	for _, e := range entries {
-		for _, name := range groupsFor(e, c, s) {
+	for _, e := range m.Entries {
+		for _, name := range m.groupsFor(e) {
 			byGroup[name]++
 		}
 	}
@@ -291,7 +393,7 @@ func sortedKeys(m map[string]int) []string {
 }
 
 // matches applies the same fuzzy rule search.Filter uses on app names to the
-// places where we filter plain strings: group names and power actions. One
+// places where we filter plain strings, such as group names. One
 // rule everywhere, so typing behaves the same whichever tab you are on.
 func matches(s, query string) bool {
 	return search.Match(s, query)
