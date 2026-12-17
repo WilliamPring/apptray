@@ -75,13 +75,14 @@ func shiftHeld() bool {
 // and a click on a list item moves keyboard focus off the search box.
 type row struct {
 	widget.BaseWidget
-	title, subtitle *widget.Label
-	box             *fyne.Container
-	onTap           func()
+	title    *widget.Label
+	subtitle *widget.RichText // rich, so it can be lighter than the title
+	box      *fyne.Container
+	onTap    func()
 }
 
 func newRow() *row {
-	r := &row{title: widget.NewLabel(""), subtitle: widget.NewLabel("")}
+	r := &row{title: widget.NewLabel(""), subtitle: widget.NewRichText()}
 	r.title.Truncation = fyne.TextTruncateEllipsis // a long name gives way, not the subtitle
 	// Border: the subtitle keeps its natural width on the right edge and the
 	// title gets whatever is left.
@@ -96,7 +97,9 @@ func newRow() *row {
 // empty, text and the subtitle is cut off at the edge.
 func (r *row) set(title, subtitle string) {
 	r.title.SetText(title)
-	r.subtitle.SetText(subtitle)
+	// Lighter than the title, like the counts: the name is what you scan for.
+	r.subtitle.Segments = []widget.RichTextSegment{&widget.TextSegment{Text: subtitle, Style: dimStyle}}
+	r.subtitle.Refresh()
 	r.box.Refresh()
 }
 
@@ -113,6 +116,7 @@ func (r *row) Tapped(*fyne.PointEvent) {
 // Run opens the launcher window on startTab and blocks until it is closed.
 func Run(entries []desktop.Entry, cfg config.Config, st *store.Store, startTab launcher.Tab) {
 	a := app.New()
+	a.Settings().SetTheme(newTheme(cfg.Theme))
 	w := a.NewWindow("apptray") // i3 will match on this title
 	build(w, entries, cfg, st, startTab)
 	w.Resize(fyne.NewSize(600, 400))
@@ -134,18 +138,27 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 	selected := 0
 	var tagging *launcher.Item // the app being tagged; nil when not tagging
 	status := ""               // a one-off message: "Pinned Firefox", an error
+	if n := len(cfg.Warnings); n > 0 {
+		// Load printed the details to stderr, which nobody sees when i3
+		// starts apptray. Say here that there is something to look at.
+		status = fmt.Sprintf("%d problem(s) in apptray.conf: run apptray in a terminal to see", n)
+	}
 
 	// Declared ahead of their values because the closures below refer to
 	// each other: a row's tap calls activate, activate refreshes the list.
 	var (
 		list     *widget.List
 		activate func()
-		buttons  []*widget.Button
+		buttons  []*tabButton
 	)
 	input := newSearchEntry()
-	breadcrumb := widget.NewLabel("")
-	hint := widget.NewLabel("")
-	hint.Importance = widget.LowImportance
+	breadcrumb := widget.NewRichText() // rich, so the count can be lighter
+	breadcrumb.Truncation = fyne.TextTruncateEllipsis
+	hint := widget.NewRichText() // the key reminder, in the same lighter text as the counts
+	setHint := func(text string) {
+		hint.Segments = []widget.RichTextSegment{&widget.TextSegment{Text: text, Style: dimStyle}}
+		hint.Refresh()
+	}
 
 	list = widget.NewList(
 		func() int { return len(rows) },
@@ -180,27 +193,32 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 			list.Select(0) // also scrolls the row into view
 		}
 
-		text := crumb(tab, open, len(rows))
-		hint.SetText("Enter open · Ctrl+P pin · Ctrl+T tag · Tab switch · Esc back")
+		// The breadcrumb: where you are, then how many rows, in lighter text.
+		segments := []widget.RichTextSegment{
+			&widget.TextSegment{Text: crumb(tab, open), Style: widget.RichTextStyleInline},
+			&widget.TextSegment{Text: fmt.Sprintf(" (%d)", len(rows)), Style: dimStyle},
+		}
+		setHint(fmt.Sprintf("Enter open · %s pin · %s tag · Tab switch · Esc back", cfg.Keys.Pin, cfg.Keys.Tag))
 		if tagging != nil {
-			text = fmt.Sprintf("Tag %s: pick a group or type a new one", tagging.Title)
-			hint.SetText("Enter add / remove · Esc cancel")
+			segments = []widget.RichTextSegment{&widget.TextSegment{
+				Text:  fmt.Sprintf("Tag %s: pick a group or type a new one", tagging.Title),
+				Style: widget.RichTextStyleInline,
+			}}
+			setHint("Enter add / remove · Esc cancel")
 		}
 		if status != "" {
-			text += "  ·  " + status
+			segments = append(segments,
+				&widget.TextSegment{Text: "  ·  ", Style: dimStyle},
+				&widget.TextSegment{Text: status, Style: widget.RichTextStyleInline})
 		}
-		breadcrumb.SetText(text)
+		breadcrumb.Segments = segments
+		breadcrumb.Refresh()
 
 		// Counts change as you tag (a new group adds a category), so the
 		// labels are rebuilt here rather than once at startup.
 		counts := launcher.Counts(entries, cfg, st)
 		for i, b := range buttons {
-			b.SetText(fmt.Sprintf("%s (%d)", launcher.TabNames[i], counts[i]))
-			b.Importance = widget.MediumImportance
-			if launcher.Tab(i) == tab {
-				b.Importance = widget.HighImportance
-			}
-			b.Refresh()
+			b.set(launcher.TabNames[i], counts[i], launcher.Tab(i) == tab)
 		}
 	}
 
@@ -392,13 +410,10 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 		return true
 	}
 	input.onShortcut = func(s *fynedesktop.CustomShortcut) bool {
-		if s.Modifier != fyne.KeyModifierControl {
-			return false
-		}
-		switch s.KeyName {
-		case fyne.KeyP:
+		switch {
+		case pressed(s, cfg.Keys.Pin): // checked first: if both share a key, it pins
 			togglePin()
-		case fyne.KeyT:
+		case pressed(s, cfg.Keys.Tag):
 			startTagging()
 		default:
 			return false
@@ -413,9 +428,9 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 	}
 
 	cells := make([]fyne.CanvasObject, launcher.TabCount())
-	buttons = make([]*widget.Button, launcher.TabCount())
+	buttons = make([]*tabButton, launcher.TabCount())
 	for i := range launcher.TabNames {
-		b := widget.NewButton("", func() { setTab(launcher.Tab(i)) }) // label set by refresh
+		b := newTabButton(func() { setTab(launcher.Tab(i)) }) // label set by refresh
 		buttons[i] = b
 		cells[i] = b
 	}
@@ -443,6 +458,25 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 	return input
 }
 
+// pressed reports whether the shortcut Fyne delivered is the one k names.
+// The modifiers must match exactly, so Ctrl+Shift+P does not also fire Ctrl+P.
+func pressed(s *fynedesktop.CustomShortcut, k config.Shortcut) bool {
+	var want fyne.KeyModifier
+	if k.Ctrl {
+		want |= fyne.KeyModifierControl
+	}
+	if k.Alt {
+		want |= fyne.KeyModifierAlt
+	}
+	if k.Super {
+		want |= fyne.KeyModifierSuper
+	}
+	if k.Shift {
+		want |= fyne.KeyModifierShift
+	}
+	return s.Modifier == want && string(s.KeyName) == k.Key
+}
+
 // title is the left-hand label: the row's title, starred when pinned.
 func title(item launcher.Item) string {
 	if item.Pinned {
@@ -460,10 +494,11 @@ func subtitle(item launcher.Item) string {
 	return item.Subtitle
 }
 
-func crumb(tab launcher.Tab, open string, n int) string {
+// crumb is where you are: "Search", or "Categories / Work" inside a group.
+func crumb(tab launcher.Tab, open string) string {
 	path := launcher.TabNames[tab]
 	if open != "" {
 		path += " / " + open
 	}
-	return fmt.Sprintf("%s (%d)", path, n)
+	return path
 }

@@ -6,6 +6,7 @@ package config
 import (
 	"bufio"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -50,11 +51,19 @@ var friendly = map[string]string{
 type Config struct {
 	TabsAt string              // TabsBottom (default) or TabsTop
 	Groups map[string][]string // group name -> desktop file IDs
+	Keys   Keys                // the rebindable shortcuts, from [keys]
+	Theme  Theme               // colours, from [theme]
+
+	// Warnings are problems Load worked around, such as a key binding it
+	// could not read. Not errors: a typo should never stop apptray opening.
+	// But silently ignoring a binding leaves you wondering why the key does
+	// nothing, so main prints them.
+	Warnings []string
 }
 
 // Default returns the config used when there is no file.
 func Default() Config {
-	return Config{TabsAt: TabsBottom, Groups: map[string][]string{}}
+	return Config{TabsAt: TabsBottom, Groups: map[string][]string{}, Keys: DefaultKeys()}
 }
 
 // DefaultPath returns $XDG_CONFIG_HOME/apptray/apptray.conf, falling back to
@@ -86,10 +95,20 @@ func Load(path string) (Config, error) {
 
 	c := Default()
 	section := "" // which [section] we are inside
+	// [theme]: the named theme, and the colours set on top of it. Kept apart
+	// and combined at the end, so "accent = ..." above "name = nord" still
+	// wins, whatever order the lines are in.
+	themeName, themeOver := "default", Theme{}
+	n := 0 // line number, for warnings
+	warn := func(format string, args ...any) {
+		c.Warnings = append(c.Warnings, fmt.Sprintf("%s:%d: ", path, n)+fmt.Sprintf(format, args...))
+	}
 
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
+		n++
 		line := strings.TrimSpace(scanner.Text())
+		line = stripComment(line)
 
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
@@ -121,12 +140,47 @@ func Load(path string) (Config, error) {
 			if ids := splitIDs(value); key != "" && len(ids) > 0 {
 				c.Groups[key] = append(c.Groups[key], ids...)
 			}
+		case "theme":
+			if strings.EqualFold(key, "name") {
+				if _, ok := LookupTheme(value); !ok {
+					warn("no theme called %q; built in: %s", value, strings.Join(ThemeNames(), ", "))
+					continue
+				}
+				themeName = value
+				continue
+			}
+			if err := themeOver.set(key, value); err != nil {
+				warn("%v", err)
+			}
+		case "keys":
+			var target *Shortcut
+			switch strings.ToLower(key) {
+			case "pin":
+				target = &c.Keys.Pin
+			case "tag":
+				target = &c.Keys.Tag
+			default:
+				warn("[keys] has no action %q (want pin or tag)", key)
+				continue
+			}
+			sc, err := ParseShortcut(value)
+			if err != nil {
+				warn("%s = %v; keeping %s", key, err, *target)
+				continue
+			}
+			*target = sc
 		}
 	}
 
 	// Scan() stops on both end-of-file and read errors; Err() tells them apart.
 	if err := scanner.Err(); err != nil {
 		return Config{}, err
+	}
+	base, _ := LookupTheme(themeName)
+	c.Theme = base.over(themeOver)
+
+	if c.Keys.Pin == c.Keys.Tag {
+		c.Warnings = append(c.Warnings, fmt.Sprintf("%s: pin and tag are both %s; that key will only pin", path, c.Keys.Pin))
 	}
 	return c, nil
 }
@@ -172,3 +226,17 @@ func (c Config) GroupsFor(e desktop.Entry) []string {
 	}
 	return []string{FallbackGroup}
 }
+
+// stripComment removes a comment from the end of a line: "tabs = top  # or
+// bottom" gives "tabs = top". A comment is a "#" with whitespace on both
+// sides, so a value can still start with one: "background = #000000".
+func stripComment(line string) string {
+	for i := 1; i < len(line); i++ {
+		if line[i] == '#' && isSpace(line[i-1]) && (i+1 == len(line) || isSpace(line[i+1])) {
+			return strings.TrimSpace(line[:i])
+		}
+	}
+	return line
+}
+
+func isSpace(b byte) bool { return b == ' ' || b == '\t' }

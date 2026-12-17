@@ -16,7 +16,10 @@ func TestParseFile(t *testing.T) {
 		Name:    "Sample App", // not "Application Exemple", not "New Window"
 		Exec:    "sample --flag %U",
 		Comment: "Just a sample",
-		Type:    "Application",
+		// Translations (GenericName[fr]) are skipped, like Name[fr].
+		GenericName: "Sample Viewer",
+		Keywords:    []string{"Demo", "Patchbay"},
+		Type:        "Application",
 
 		Categories: []string{"Utility", "Network"},
 	}

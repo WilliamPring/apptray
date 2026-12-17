@@ -1,6 +1,7 @@
 package search
 
 import (
+	"slices"
 	"testing"
 
 	"apptray/internal/desktop"
@@ -96,5 +97,37 @@ func TestScorePrefersWordStarts(t *testing.T) {
 	}
 	if acronym <= buried {
 		t.Errorf("acronym scored %d, buried scored %d: want the acronym higher", acronym, buried)
+	}
+}
+
+func TestFilterFindsAppsByWhatTheyDo(t *testing.T) {
+	entries := []desktop.Entry{
+		{Name: "Firefox", GenericName: "Web Browser", Exec: "/usr/lib/firefox/firefox %u"},
+		{Name: "qpwgraph", GenericName: "PipeWire Graph", Keywords: []string{"Audio", "Patchbay"}},
+		{Name: "Visual Studio Code", Exec: "/usr/bin/code --new-window %F"},
+		{Name: "Patch Notes", Categories: []string{"Office"}},
+	}
+
+	tests := []struct {
+		query string
+		want  []string
+	}{
+		// The name match comes first; the keyword match follows it.
+		{"patch", []string{"Patch Notes", "qpwgraph"}},
+		{"pipewire", []string{"qpwgraph"}},       // GenericName
+		{"browser", []string{"Firefox"}},         // GenericName
+		{"code", []string{"Visual Studio Code"}}, // name (fuzzy) and program
+		{"office", []string{"Patch Notes"}},      // Categories
+		{"usr", nil},                             // the program's directory is not searched
+		{"ptchby", nil},                          // descriptions are not fuzzy
+	}
+	for _, tt := range tests {
+		var got []string
+		for _, e := range Filter(entries, tt.query) {
+			got = append(got, e.Name)
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("Filter(%q) = %v, want %v", tt.query, got, tt.want)
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"image/color"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -38,7 +39,7 @@ func TestLoad(t *testing.T) {
 # a comment, and the blank line above it
 
 [Settings]
-tabs = top
+tabs = top   # a comment may end a line
 
 [groups]
 Work = slack; zoom; code
@@ -56,6 +57,7 @@ Media = vlc;
 			"Work":  {"slack", "zoom", "code"},
 			"Media": {"vlc"}, // the trailing ";" must not produce an empty ID
 		},
+		Keys: DefaultKeys(), // no [keys] section
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
@@ -169,4 +171,139 @@ func TestDefaultPath(t *testing.T) {
 			t.Errorf("DefaultPath() = %q, want %q", got, want)
 		}
 	})
+}
+
+func TestLoadKeys(t *testing.T) {
+	path := writeConf(t, `
+[keys]
+pin = Alt+Shift+P
+tag = ctrl+v        # taken by paste: warned about, default kept
+open = ctrl+o       # not an action
+`)
+
+	got, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+	if want := (Shortcut{Alt: true, Shift: true, Key: "P"}); got.Keys.Pin != want {
+		t.Errorf("Pin = %+v, want %+v", got.Keys.Pin, want)
+	}
+	if got.Keys.Tag != DefaultKeys().Tag {
+		t.Errorf("Tag = %v, want the default %v kept", got.Keys.Tag, DefaultKeys().Tag)
+	}
+	if len(got.Warnings) != 2 {
+		t.Errorf("got %d warnings, want 2 (bad tag, unknown action): %q", len(got.Warnings), got.Warnings)
+	}
+}
+
+func TestParseShortcut(t *testing.T) {
+	tests := []struct {
+		in   string
+		want string // String() of the result; "" means an error is expected
+	}{
+		{"ctrl+p", "Ctrl+P"},
+		{" Ctrl + Shift + t ", "Ctrl+Shift+T"},
+		{"super+f2", "Super+F2"},
+		{"mod4+1", "Super+1"}, // i3's name for Super
+		{"alt+mod1+x", "Alt+X"},
+
+		{"p", ""},                        // would type into the search box
+		{"shift+p", ""},                  // so would this
+		{"ctrl+a", ""},                   // select all
+		{"ctrl+shift+a", "Ctrl+Shift+A"}, // not reserved
+		{"hyper+p", ""},                  // unknown modifier
+		{"ctrl+enter", ""},               // not a letter, digit or F-key
+		{"ctrl+f13", ""},
+		{"ctrl+f1x", ""},
+	}
+	for _, tt := range tests {
+		sc, err := ParseShortcut(tt.in)
+		switch {
+		case tt.want == "" && err == nil:
+			t.Errorf("ParseShortcut(%q) = %v, want an error", tt.in, sc)
+		case tt.want != "" && err != nil:
+			t.Errorf("ParseShortcut(%q): %v", tt.in, err)
+		case tt.want != "" && sc.String() != tt.want:
+			t.Errorf("ParseShortcut(%q) = %v, want %v", tt.in, sc, tt.want)
+		}
+	}
+}
+
+func TestLoadTheme(t *testing.T) {
+	path := writeConf(t, `
+[theme]
+accent = #ff000080   # set before the name, and still wins
+name = Nord
+text = blue          # not a colour: warned about, the theme's own kept
+`)
+
+	got, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+	want := Themes["nord"]
+	want.Accent = color.NRGBA{0xff, 0, 0, 0x80}
+	if !reflect.DeepEqual(got.Theme, want) {
+		t.Errorf("Theme = %+v, want nord with a red accent %+v", got.Theme, want)
+	}
+	if len(got.Warnings) != 1 {
+		t.Errorf("got %d warnings, want 1 for the bad text colour: %q", len(got.Warnings), got.Warnings)
+	}
+}
+
+func TestLoadThemeCustom(t *testing.T) {
+	// No name, or "custom": your colours on top of Fyne's own.
+	path := writeConf(t, "[theme]\nname = custom\nbackground = #000\n")
+	got, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+	if want := (Theme{Background: color.NRGBA{0, 0, 0, 0xff}}); !reflect.DeepEqual(got.Theme, want) {
+		t.Errorf("Theme = %+v, want %+v", got.Theme, want)
+	}
+}
+
+func TestLoadThemeUnknownName(t *testing.T) {
+	got, err := Load(writeConf(t, "[theme]\nname = neon\n"))
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+	if !reflect.DeepEqual(got.Theme, Theme{}) || len(got.Warnings) != 1 {
+		t.Errorf("an unknown name should warn and keep the default: %+v, %q", got.Theme, got.Warnings)
+	}
+}
+
+func TestThemeNames(t *testing.T) {
+	names := ThemeNames()
+	if len(names) != len(Themes) {
+		t.Errorf("ThemeNames lists %d themes, Themes holds %d", len(names), len(Themes))
+	}
+	for _, name := range names {
+		th, ok := LookupTheme(name)
+		if !ok {
+			t.Errorf("%q is listed but cannot be looked up", name)
+		}
+		// A full palette sets all five colours; a half-set one would mix
+		// its colours with Fyne's and look broken.
+		set := 0
+		for _, c := range []color.Color{th.Background, th.Surface, th.Text, th.Muted, th.Accent} {
+			if c != nil {
+				set++
+			}
+		}
+		if set != 0 && set != 5 {
+			t.Errorf("%q sets %d of 5 colours", name, set)
+		}
+	}
+}
+
+func TestParseColor(t *testing.T) {
+	for _, bad := range []string{"", "#12", "#12345", "#gggggg", "black", "#1234567"} {
+		if _, err := ParseColor(bad); err == nil {
+			t.Errorf("ParseColor(%q) returned no error", bad)
+		}
+	}
+	if c, err := ParseColor(" #FFaa00 "); err != nil || c != (color.NRGBA{0xff, 0xaa, 0x00, 0xff}) {
+		t.Errorf("ParseColor(#FFaa00) = %v, %v", c, err)
+	}
 }
