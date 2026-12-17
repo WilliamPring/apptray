@@ -8,6 +8,7 @@ import (
 	"log"
 	"slices"
 	"strings"
+	"time"
 
 	"apptray/internal/config"
 	"apptray/internal/desktop"
@@ -76,9 +77,11 @@ type Model struct {
 // ("" when we are not inside one). The store's tags count as groups
 // alongside the config's.
 //
-//	TabSearch                     -> apps matching query; with no query,
-//	                                 every app, pinned ones first; with one,
-//	                                 a last row that runs it as a command
+//	TabSearch                     -> apps matching query, the ones you use
+//	                                 most ranked higher; with no query, every
+//	                                 app: pinned, then most used, then the
+//	                                 rest; with one, a last row that runs it
+//	                                 as a command
 //	TabRun                        -> commands run before, then programs on
 //	                                 $PATH (see runRows)
 //	TabCategories, open == ""     -> one row per group, filtered by GROUP NAME
@@ -92,12 +95,15 @@ func (m Model) Rows(tab Tab, open, query string) []Item {
 
 	switch {
 	case tab == TabSearch:
-		matched := search.Filter(entries, query)
+		now := time.Now()
+		matched := search.FilterBoosted(entries, query, func(e desktop.Entry) int {
+			return usageBonus(s.Frecency(e.ID, now))
+		})
 		if strings.TrimSpace(query) == "" {
-			// Pins lead only the unfiltered list. Once you type, the best
-			// match wins: a pinned app that barely matches should not sit
-			// above the one you are spelling out.
-			matched = pinnedFirst(matched, s)
+			// Pins lead only the unfiltered list, then what you use most.
+			// Once you type, the best match wins: a pinned app that barely
+			// matches should not sit above the one you are spelling out.
+			matched = pinnedFirst(mostUsedFirst(matched, s, now), s)
 		}
 		for _, e := range matched {
 			items = append(items, m.appItem(e))
@@ -246,19 +252,25 @@ func stub(title, command string) Item {
 	}
 }
 
-// appItem renders one app as a row.
-//
-// e.Launch is a *method value*: it captures this entry's copy of the receiver
-// and becomes a plain func() error, which is exactly the shape Item.Run wants.
-// No closure over the loop variable, and no need for Item to know what a
-// desktop entry is.
+// appItem renders one app as a row. Its Run launches the app and then
+// remembers the launch, which is what ranks used apps higher next time.
 func (m Model) appItem(e desktop.Entry) Item {
 	return Item{
 		Title:    e.Name,
 		Subtitle: strings.Join(m.groupsFor(e), ", "),
-		Run:      e.Launch,
-		ID:       e.ID,
-		Pinned:   m.Store.Pinned(e.ID),
+		Run: func() error {
+			if err := e.Launch(); err != nil {
+				return err
+			}
+			// The app is already running; failing to remember the launch is
+			// no reason to keep the window open and report a failure.
+			if err := m.Store.RecordLaunch(e.ID, time.Now()); err != nil {
+				log.Printf("apptray: saving launch history: %v", err)
+			}
+			return nil
+		},
+		ID:     e.ID,
+		Pinned: m.Store.Pinned(e.ID),
 	}
 }
 
@@ -274,6 +286,25 @@ func (m Model) groupsFor(e desktop.Entry) []string {
 		}
 	}
 	return groups
+}
+
+// usageBonus turns a frecency score into a search bonus. Capped, and small
+// next to search.Score's numbers: a few launches this week are worth about
+// one word-start match, so use settles near-ties and never buries the app
+// you are spelling out.
+func usageBonus(frecency int) int {
+	return min(frecency/40, 25)
+}
+
+// mostUsedFirst orders entries by frecency, most used first. The sort is
+// stable, so apps never launched keep their alphabetical order after the
+// rest. Like pinnedFirst, it builds a new slice.
+func mostUsedFirst(entries []desktop.Entry, s *store.Store, now time.Time) []desktop.Entry {
+	out := slices.Clone(entries)
+	slices.SortStableFunc(out, func(a, b desktop.Entry) int {
+		return s.Frecency(b.ID, now) - s.Frecency(a.ID, now)
+	})
+	return out
 }
 
 // pinnedFirst moves pinned apps to the front, keeping the order within each

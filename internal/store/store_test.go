@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestLoadMissingFileIsEmpty(t *testing.T) {
@@ -86,5 +87,39 @@ func TestRunHistory(t *testing.T) {
 	}
 	if n := len(s.Runs()); n != maxRuns {
 		t.Errorf("history holds %d commands, want it capped at %d", n, maxRuns)
+	}
+}
+
+func TestFrecency(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	s, _ := Load(path)
+	now := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
+	ago := func(days int) time.Time { return now.Add(-time.Duration(days) * 24 * time.Hour) }
+
+	// Opened every morning this week...
+	for d := range 5 {
+		s.RecordLaunch("firefox", ago(d))
+	}
+	// ...versus often, but last spring.
+	for range 8 {
+		s.RecordLaunch("gimp", ago(200))
+	}
+
+	again, _ := Load(path) // launches are saved as they happen
+	if f, g := again.Frecency("firefox", now), again.Frecency("gimp", now); f <= g {
+		t.Errorf("firefox %d should outscore gimp %d: recent use beats old use", f, g)
+	}
+	if got := again.Frecency("firefox", now); got != 5*100 {
+		t.Errorf("Frecency(firefox) = %d, want 500 (five launches within four days)", got)
+	}
+	if got := again.Frecency("never", now); got != 0 {
+		t.Errorf("an app never launched scores %d, want 0", got)
+	}
+
+	for range maxLaunches + 5 {
+		s.RecordLaunch("vlc", now)
+	}
+	if got := s.Frecency("vlc", now); got != maxLaunches*100 {
+		t.Errorf("Frecency(vlc) = %d, want %d: only the last %d launches count", got, maxLaunches*100, maxLaunches)
 	}
 }

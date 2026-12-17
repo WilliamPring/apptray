@@ -131,3 +131,36 @@ func TestFilterFindsAppsByWhatTheyDo(t *testing.T) {
 		}
 	}
 }
+
+func TestFilterBoosted(t *testing.T) {
+	entries := []desktop.Entry{
+		{ID: "chromium", Name: "Chromium"},
+		{ID: "code", Name: "Code"},
+		{ID: "firefox", Name: "Firefox"},
+		{ID: "writer", Name: "LibreOffice Writer"},
+	}
+	used := map[string]int{"code": 25, "writer": 25}
+	boost := func(e desktop.Entry) int { return used[e.ID] }
+
+	names := func(es []desktop.Entry) []string {
+		var out []string
+		for _, e := range es {
+			out = append(out, e.Name)
+		}
+		return out
+	}
+
+	// A tie on the name ("c" starts both): the app you use wins.
+	if got := names(FilterBoosted(entries, "c", boost)); got[0] != "Code" {
+		t.Errorf(`"c" ranks %q first, want Code: it is used, Chromium is not`, got)
+	}
+	// Not a tie: "fire" spells out Firefox, and a bonus on a scattered match
+	// in "LibreOffice Writer" must not overturn that.
+	if got := names(FilterBoosted(entries, "fire", boost)); got[0] != "Firefox" {
+		t.Errorf(`"fire" ranks %q first, want Firefox`, got)
+	}
+	// nil boost is plain Filter.
+	if got, want := names(FilterBoosted(entries, "c", nil)), names(Filter(entries, "c")); !slices.Equal(got, want) {
+		t.Errorf("nil boost = %q, Filter = %q", got, want)
+	}
+}

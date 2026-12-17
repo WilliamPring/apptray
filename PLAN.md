@@ -1,7 +1,8 @@
 # apptray — a tiny rofi-style app launcher in Go
 
 Goal: type a few letters, see matching installed apps, in a small window on Arch Linux.
-Steps 0–9 are done: search, launch on Enter or click, the mode tabs, pins, tags, themes and running commands.
+Steps 0–10 are done: search, launch on Enter or click, the mode tabs, pins, tags, themes,
+running commands and usage-based ranking.
 
 ## How we work
 Each step has a small goal and a list of Go concepts it teaches.
@@ -32,6 +33,7 @@ The part we care about is the `[Desktop Entry]` section: `Name=`, `Exec=`, `Comm
 | 7 | Polish: arrow keys, Esc to quit, fuzzy match, launch on Enter | `os/exec`, key events, better matching |
 | 8 | Mode tabs: **Search · Categories · Power** | custom widgets, embedding, `map[string][]string`, XDG config, `flag` |
 | 9 | **Run** tab and a "Run: …" row in Search, run history, `Shift+Enter` in a terminal | `os/exec` + `Setsid`, `$PATH` scanning, `os.Stat` and file modes, methods on a struct (`launcher.Model`) |
+| 10 | Rank by usage (frecency), Flatpak/Snap apps via `XDG_DATA_DIRS`, close on focus loss | `time`, stable sorts with a secondary key, XDG base directories, Fyne lifecycle events |
 
 ### Grouping design (step 4+)
 - Group by the **first** entry in `Categories=` mapped to a friendly name

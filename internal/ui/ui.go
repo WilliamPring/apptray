@@ -117,6 +117,11 @@ func Run(m launcher.Model, startTab launcher.Tab) {
 	a.Settings().SetTheme(newTheme(m.Config.Theme))
 	w := a.NewWindow("apptray") // i3 will match on this title
 	build(w, m, startTab)
+	if m.Config.CloseOnUnfocus {
+		// Clicking or switching away closes the launcher, as rofi does:
+		// the moment you look elsewhere you have changed your mind.
+		a.Lifecycle().SetOnExitedForeground(w.Close)
+	}
 	w.Resize(fyne.NewSize(600, 400))
 	w.CenterOnScreen()
 	w.ShowAndRun()

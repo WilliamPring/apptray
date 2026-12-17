@@ -3,6 +3,7 @@ package launcher
 import (
 	"reflect"
 	"testing"
+	"time"
 
 	"apptray/internal/config"
 	"apptray/internal/desktop"
@@ -372,5 +373,27 @@ func TestRunRows(t *testing.T) {
 		if item.Run == nil || item.Terminal == nil {
 			t.Errorf("%q: every Run row needs Run and Terminal", item.Title)
 		}
+	}
+}
+
+func TestMostUsedAppsRankHigher(t *testing.T) {
+	entries, cfg := fixture()
+	s := store.Memory()
+	now := time.Now()
+	for range 3 {
+		s.RecordLaunch("slack", now)
+	}
+	s.RecordLaunch("gimp", now)
+	s.TogglePin("mystery")
+	m := Model{Entries: entries, Config: cfg, Store: s}
+
+	// Pinned first, then most used, then the rest alphabetically.
+	want := []string{"Mystery", "Slack", "GIMP", "Code", "Firefox"}
+	if got := titles(m.Rows(TabSearch, "", "")); !reflect.DeepEqual(got, want) {
+		t.Errorf("titles = %v, want %v", got, want)
+	}
+	// The caller's slice is not reordered.
+	if entries[0].ID != "code" {
+		t.Errorf("ranking reordered the caller's entries")
 	}
 }

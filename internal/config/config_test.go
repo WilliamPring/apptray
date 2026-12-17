@@ -40,6 +40,7 @@ func TestLoad(t *testing.T) {
 
 [Settings]
 tabs = top   # a comment may end a line
+unfocus = stay
 
 [groups]
 Work = slack; zoom; code
@@ -52,7 +53,8 @@ Media = vlc;
 	}
 
 	want := Config{
-		TabsAt: TabsTop, // "[Settings]" is matched case-insensitively
+		TabsAt:         TabsTop, // "[Settings]" is matched case-insensitively
+		CloseOnUnfocus: false,   // "unfocus = stay"
 		Groups: map[string][]string{
 			"Work":  {"slack", "zoom", "code"},
 			"Media": {"vlc"}, // the trailing ";" must not produce an empty ID

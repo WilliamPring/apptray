@@ -6,6 +6,7 @@ Type a few letters, press Enter, and your app opens.
 ![apptray demo: fuzzy search, a search by keyword, the Run tab, switching tabs, opening a category, pinning an app and tagging it into a new group](docs/demo.gif)
 
 - **Fuzzy search**: `fire` finds Firefox, `low` finds LibreOffice Writer
+- **Learns what you use**: the apps you open most rise to the top
 - **Search by what an app does**, like rofi: `patch` finds qpwgraph, `browser` finds Firefox
 - **Four tabs**: Search, Run (any command, like dmenu_run), Categories and Power
 - **Run anything**: type a command and press Enter; `Shift+Enter` opens it in a terminal
@@ -58,6 +59,10 @@ bindsym $mod+Shift+p exec --no-startup-id ~/.local/bin/apptray -mode power
 | `Ctrl+T` | tag the selected app into a group ([rebindable](#settings-file)) |
 | `Esc` | back one step: clear the search, leave the category, back to Search, then close |
 
+Apps you open often, and recently, rank higher: with an empty search they come first (after
+your pins), and when two apps match what you type about equally well, the one you use wins.
+A good name match always beats usage, though, so a rarely used app is never buried.
+
 Typing matches app names first, letters in order (`fire`, `lw`). After those come apps
 whose description contains what you typed: their generic name ("PipeWire Graph"), their
 keywords ("Patchbay"), their categories ("Audio") or the program they run (`code`). This is
@@ -93,7 +98,8 @@ adds a group without taking the app out of its own category, so Firefox tagged "
 still shows under Internet. To remove a tag, press `Ctrl+T` on the app and choose that
 group again.
 
-Pins and tags are saved as you make them, in `~/.local/state/apptray/state.json`.
+Pins, tags and when you last opened each app are saved as you go, in
+`~/.local/state/apptray/state.json`.
 
 ## Themes
 
@@ -161,6 +167,7 @@ you want; apptray reads it each time it opens.
 ```ini
 [settings]
 tabs = bottom          # or "top"
+unfocus = close        # close when you click away, like rofi; "stay" keeps it open
 
 [keys]
 pin = alt+p            # default ctrl+p
@@ -195,6 +202,14 @@ has a problem. Run `apptray` in a terminal to see which line.
 filename without `.desktop` (to list them, run `ls /usr/share/applications
 ~/.local/share/applications`). Unlike tags added in the window, a group defined here
 *replaces* the app's own category.
+
+## When an app is missing
+
+apptray lists the apps in every `applications` folder the freedesktop spec names:
+`~/.local/share`, each folder in `$XDG_DATA_DIRS` (`/usr/local/share` and `/usr/share` by
+default), plus the Flatpak and Snap folders, so those apps show up even if your session never
+added them to `$XDG_DATA_DIRS`. Apps marked `NoDisplay` or `Hidden`, and settings panels,
+are left out on purpose.
 
 ## When an app does not open
 

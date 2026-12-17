@@ -89,6 +89,15 @@ func isBoundary(r rune) bool {
 // Without the tiers, typing "fire" could put an app whose keywords mention
 // fire above Firefox itself.
 func Filter(entries []desktop.Entry, query string) []desktop.Entry {
+	return FilterBoosted(entries, query, nil)
+}
+
+// FilterBoosted is Filter with a bonus added to each match's score, within
+// its tier: how apptray ranks the apps you use above the ones you don't.
+// Keep the bonus small next to Score's numbers, so it settles near-ties
+// ("c": the Code you open daily over Chromium) without overturning a much
+// better match. A nil boost is Filter.
+func FilterBoosted(entries []desktop.Entry, query string, boost func(desktop.Entry) int) []desktop.Entry {
 	if strings.TrimSpace(query) == "" {
 		return entries
 	}
@@ -101,10 +110,14 @@ func Filter(entries []desktop.Entry, query string) []desktop.Entry {
 
 	var hits []hit
 	for _, e := range entries {
+		bonus := 0
+		if boost != nil {
+			bonus = boost(e)
+		}
 		if score, ok := Score(e.Name, query); ok {
-			hits = append(hits, hit{e, 0, score})
+			hits = append(hits, hit{e, 0, score + bonus})
 		} else if describedBy(e, query) {
-			hits = append(hits, hit{e, 1, 0})
+			hits = append(hits, hit{e, 1, bonus})
 		}
 	}
 
