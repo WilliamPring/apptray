@@ -1,7 +1,7 @@
 # apptray — a tiny rofi-style app launcher in Go
 
 Goal: type a few letters, see matching installed apps, in a small window on Arch Linux.
-Scope for the POC: **lookup + display only** (launching an app comes later).
+Steps 0–8 are done: search, launch on Enter or click, and the three mode tabs.
 
 ## How we work
 Each step has a small goal and a list of Go concepts it teaches.
@@ -285,9 +285,14 @@ backwards, and only closes the window when there is nothing left to back out of.
 - Key events go to the **focused widget**. A `Canvas().SetOnTypedKey` handler never fires
   while the entry has focus. That is why `searchEntry` in `ui.go` embeds `widget.Entry`
   and overrides `TypedKey` — extend that type rather than adding a second mechanism.
-- `widget.Entry` swallows `Tab` unless you override `AcceptsTab() bool` to return `false`.
-- `fyne.KeyEvent` carries **no modifier info**, so Shift-Tab is not simply "Tab with
-  shift". With three tabs, forward-only cycling that wraps is an acceptable first cut.
+- `AcceptsTab()` must return **`true`**, which reads backwards. When the focused widget
+  does not accept Tab, Fyne spends the key on moving focus to the next widget and never
+  calls `TypedKey`; focus leaves the entry and Enter stops reaching the launcher.
+- `fyne.KeyEvent` carries **no modifier info**, and Fyne never turns Shift+key into a
+  shortcut, so Shift-Tab arrives at `TypedKey` looking like Tab. Ask the desktop driver
+  instead: `CurrentKeyModifiers()` (since Fyne 2.4) is updated before the key is delivered.
+- Clicks: `List.Select` ignores a click on the row that is already selected, and tapping a
+  list item moves focus to the list. Make the row template its own tappable widget.
 - `container.NewBorder(top, bottom, left, right, objects...)` stores the **centre
   objects first**, then the edges. If you build a two-label row for the list template and
   then index `Objects[0]`, know which one you are getting.

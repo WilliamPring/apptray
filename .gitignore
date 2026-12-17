@@ -1,0 +1,7 @@
+# Build output. Build on the machine you run on: a binary committed from one
+# machine overwrites a fresh build on the other at the next pull.
+/apptray
+
+# Scratch output and macOS folder metadata.
+/out.txt
+.DS_Store

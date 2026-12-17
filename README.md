@@ -45,8 +45,11 @@ go test ./...             # run all tests
 
 The first build is slow (a few minutes) because Fyne compiles C code. Later builds are fast.
 
-The packages without a GUI (`internal/desktop`, `internal/search`) have no system
-dependencies beyond Go, so their tests also run on macOS.
+Build on the machine you run on. The binary is not committed (see `.gitignore`): a binary
+committed from one machine would overwrite a fresh build on the other at the next pull.
+
+The packages without a GUI (`internal/desktop`, `internal/search`, `internal/config`,
+`internal/launcher`) have no system dependencies beyond Go, so their tests also run on macOS.
 
 ## Use with i3
 
@@ -72,8 +75,10 @@ internal/ui/            Fyne window
 
 ## Modes
 
-The window has three tabs — Search, Categories and Power — switched with `Tab`
-or, when the search box is empty, `←`/`→`. `-mode` picks the one it opens on:
+The window has three tabs — Search, Categories and Power — switched with `Tab` /
+`Shift-Tab` or, when the search box is empty, `←`/`→`. `↑`/`↓` move the selection;
+`Enter` or a click launches it; `Esc` backs out one level at a time and closes the window
+last. `-mode` picks the tab it opens on:
 
 ```bash
 apptray -mode power

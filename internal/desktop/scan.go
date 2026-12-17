@@ -45,13 +45,20 @@ func Scan(dirs []string) ([]Entry, error) {
 			}
 
 			e, err := ParseFile(filepath.Join(dir, file.Name()))
-			if err != nil || e.Name == "" || !e.ShouldShow() {
-				continue // broken, nameless or not meant for menus: skip it
+			if err != nil {
+				continue // unreadable: skip it, and let a lower dir's copy show
 			}
 			if seen[e.ID] {
-				continue // already have this app from an earlier (higher priority) dir
+				continue // an earlier (higher priority) dir already decided this ID
 			}
+			// Claim the ID before deciding whether to show it. A user hides a
+			// system app by putting a copy in ~/.local with Hidden=true (often
+			// with no Name at all); that copy must still shadow the system one,
+			// or the app the user hid comes straight back.
 			seen[e.ID] = true
+			if e.Name == "" || !e.ShouldShow() {
+				continue // nameless or not meant for menus: skip it
+			}
 			entries = append(entries, e)
 		}
 	}
