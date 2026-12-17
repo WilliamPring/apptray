@@ -176,8 +176,8 @@ when that is solid, add drill-in and the Esc ladder.
 
 **Extend `searchEntry`, do not add a second mechanism.** It is already there at
 `ui.go:15` doing exactly this for Esc. Tab and the arrows go in the same `TypedKey`
-override. You will also need `AcceptsTab() bool` returning `false`, or `widget.Entry`
-eats the Tab key before you see it.
+override. You will also need `AcceptsTab() bool` returning `true`: with `false`, Fyne uses
+Tab to move focus to the next widget and your `TypedKey` never sees it (see PLAN.md §8.4).
 
 **The ←/→ conflict is real:** those keys move the text cursor. Only treat them as
 tab-switchers when the query is empty.

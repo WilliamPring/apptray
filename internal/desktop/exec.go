@@ -19,9 +19,9 @@ var fieldCodes = map[string]bool{
 	"%u": true, "%U": true, // a URL / a list of URLs
 	"%d": true, "%D": true, // deprecated
 	"%n": true, "%N": true, // deprecated
-	"%i": true, // expands to --icon <Icon>
-	"%c": true, // the translated Name
-	"%k": true, // the .desktop file's own path
+	"%i": true,             // expands to --icon <Icon>
+	"%c": true,             // the translated Name
+	"%k": true,             // the .desktop file's own path
 	"%v": true, "%m": true, // deprecated
 }
 

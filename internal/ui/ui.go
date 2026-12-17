@@ -7,6 +7,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
 	"fyne.io/fyne/v2/container"
+	fynedesktop "fyne.io/fyne/v2/driver/desktop" // renamed: apptray has its own desktop package
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/widget"
 
@@ -28,15 +29,60 @@ func newSearchEntry(onKey func(*fyne.KeyEvent) bool) *searchEntry {
 	return e
 }
 
-// AcceptsTab reports false so Tab reaches TypedKey. widget.Entry eats it
-// otherwise, and the tab strip never sees the key.
-func (e *searchEntry) AcceptsTab() bool { return false }
+// AcceptsTab reports true so Tab reaches TypedKey, where onKey turns it into a
+// mode switch.
+//
+// It reads backwards, but false is the trap: when the focused widget does not
+// accept Tab, Fyne uses the key itself to move focus to the next widget and
+// never calls TypedKey. Focus lands on the list or a tab button, and from then
+// on Enter goes there instead of to the launcher.
+func (e *searchEntry) AcceptsTab() bool { return true }
 
 func (e *searchEntry) TypedKey(key *fyne.KeyEvent) {
 	if e.onKey(key) {
 		return
 	}
 	e.Entry.TypedKey(key)
+}
+
+// shiftHeld reports whether Shift is down right now.
+//
+// fyne.KeyEvent carries no modifiers, and Fyne only turns key combinations into
+// shortcuts when something other than Shift is held, so Shift-Tab arrives at
+// TypedKey looking exactly like Tab. The desktop driver does track modifiers,
+// though, and updates them before it delivers the key, so we ask it.
+func shiftHeld() bool {
+	d, ok := fyne.CurrentApp().Driver().(fynedesktop.Driver)
+	return ok && d.CurrentKeyModifiers()&fyne.KeyModifierShift != 0
+}
+
+// row is one line of the list: a title on the left, a subtitle on the right.
+//
+// It handles its own taps so that a click activates the row, the way Enter
+// does. Leaving clicks to the List does not work for two reasons: List.Select
+// ignores a click on the row that is already selected (and row 0 always is),
+// and a click on a list item moves keyboard focus off the search box.
+type row struct {
+	widget.BaseWidget
+	title, subtitle *widget.Label
+	onTap           func()
+}
+
+func newRow() *row {
+	r := &row{title: widget.NewLabel(""), subtitle: widget.NewLabel("")}
+	r.ExtendBaseWidget(r)
+	return r
+}
+
+func (r *row) CreateRenderer() fyne.WidgetRenderer {
+	// The spacer pushes the subtitle to the right edge.
+	return widget.NewSimpleRenderer(container.NewHBox(r.title, layout.NewSpacer(), r.subtitle))
+}
+
+func (r *row) Tapped(*fyne.PointEvent) {
+	if r.onTap != nil {
+		r.onTap()
+	}
 }
 
 // Run opens the launcher window on startTab and blocks until it is closed.
@@ -47,31 +93,37 @@ func Run(entries []desktop.Entry, cfg config.Config, startTab launcher.Tab) {
 	// The whole window is derived from these four. Every key handler changes
 	// one of them and then calls refresh.
 	tab := startTab
-	open := ""    // category drilled into, "" when not
-	query := ""   // the entry's text
+	open := ""  // category drilled into, "" when not
+	query := "" // the entry's text
 	var rows []launcher.Item
 	selected := 0
 
-	var input *searchEntry
-	var buttons []*widget.Button
+	// Declared ahead of their values because the closures below refer to
+	// each other: a row's tap calls activate, activate refreshes the list.
+	var (
+		input    *searchEntry
+		list     *widget.List
+		activate func()
+		buttons  []*widget.Button
+	)
 
 	breadcrumb := widget.NewLabel("")
 
-	list := widget.NewList(
+	list = widget.NewList(
 		func() int { return len(rows) },
-		func() fyne.CanvasObject {
-			// Objects[0] is the title, Objects[2] the subtitle; the spacer
-			// between them pushes the subtitle to the right edge.
-			return container.NewHBox(
-				widget.NewLabel("title"),
-				layout.NewSpacer(),
-				widget.NewLabel("subtitle"),
-			)
-		},
+		func() fyne.CanvasObject { return newRow() },
 		func(i widget.ListItemID, o fyne.CanvasObject) {
-			objects := o.(*fyne.Container).Objects
-			objects[0].(*widget.Label).SetText(rows[i].Title)
-			objects[2].(*widget.Label).SetText(subtitle(rows[i]))
+			r := o.(*row)
+			r.title.SetText(rows[i].Title)
+			r.subtitle.SetText(subtitle(rows[i]))
+			// Rows are recycled as the list scrolls, so the tap handler is
+			// rebound to this index every time the row is filled in.
+			r.onTap = func() {
+				selected = i
+				list.Select(i)
+				w.Canvas().Focus(input) // keep typing working after a click
+				activate()
+			}
 		},
 	)
 	list.OnSelected = func(i widget.ListItemID) { selected = i }
@@ -119,7 +171,7 @@ func Run(entries []desktop.Entry, cfg config.Config, startTab launcher.Tab) {
 
 	// Enter asks two questions, in order: do you have a Folder? then do you
 	// have a Run? The row answers; the window never asks what kind it is.
-	activate := func() {
+	activate = func() {
 		if selected < 0 || selected >= len(rows) {
 			return
 		}
@@ -133,7 +185,10 @@ func Run(entries []desktop.Entry, cfg config.Config, startTab launcher.Tab) {
 			if err := item.Run(); err != nil {
 				// Stay open and keep the error on stderr: the user can pick
 				// something else instead of the window vanishing silently.
+				// Say so in the window too: started from an i3 binding,
+				// stderr goes nowhere anyone will look.
 				log.Printf("apptray: %v", err)
+				breadcrumb.SetText("Could not launch: " + err.Error())
 				return
 			}
 			w.Close() // the launcher's job is done; get out of the way
@@ -168,9 +223,11 @@ func Run(entries []desktop.Entry, cfg config.Config, startTab launcher.Tab) {
 		case fyne.KeyUp:
 			move(-1)
 		case fyne.KeyTab:
-			// fyne.KeyEvent carries no modifiers, so Shift-Tab is not
-			// distinguishable: cycle forward and wrap.
-			setTab(tab + 1)
+			if shiftHeld() {
+				setTab(tab - 1)
+			} else {
+				setTab(tab + 1)
+			}
 		case fyne.KeyLeft, fyne.KeyRight:
 			// These move the text cursor, so they are only tab switchers
 			// while there is no text to move through.
