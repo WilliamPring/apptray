@@ -1,0 +1,122 @@
+package wm
+
+import (
+	"reflect"
+	"testing"
+)
+
+// tree is a trimmed i3 get_tree reply: two workspaces with a split
+// container and a floating window, i3bar in a dock, apptray's own window,
+// and the scratchpad.
+const tree = `{
+  "id": 1, "type": "root", "name": "root",
+  "nodes": [
+    {"id": 2, "type": "output", "name": "eDP-1", "nodes": [
+      {"id": 3, "type": "dockarea", "name": "topdock", "nodes": [
+        {"id": 4, "type": "con", "name": "i3bar for output eDP-1", "window": 100,
+         "window_properties": {"class": "i3bar"}}
+      ]},
+      {"id": 5, "type": "con", "name": "content", "nodes": [
+        {"id": 6, "type": "workspace", "name": "1", "nodes": [
+          {"id": 7, "type": "con", "name": "", "window": null, "nodes": [
+            {"id": 8, "type": "con", "name": "README.md - Code", "window": 200, "focused": true,
+             "window_properties": {"class": "Code"}},
+            {"id": 9, "type": "con", "name": "~ - Alacritty", "window": 201,
+             "window_properties": {"class": "Alacritty"}}
+          ]}
+        ], "floating_nodes": [
+          {"id": 10, "type": "floating_con", "name": "", "nodes": [
+            {"id": 11, "type": "con", "name": "apptray", "window": 202,
+             "window_properties": {"class": "apptray"}}
+          ]}
+        ]},
+        {"id": 12, "type": "workspace", "name": "web", "nodes": [
+          {"id": 13, "type": "con", "name": "Mozilla Firefox", "window": 300,
+           "window_properties": {"class": "firefox"}}
+        ]}
+      ]}
+    ]},
+    {"id": 14, "type": "output", "name": "__i3", "nodes": [
+      {"id": 15, "type": "con", "name": "content", "nodes": [
+        {"id": 16, "type": "workspace", "name": "__i3_scratch", "floating_nodes": [
+          {"id": 17, "type": "floating_con", "nodes": [
+            {"id": 18, "type": "con", "name": "Spotify", "window": 400,
+             "window_properties": {"class": "Spotify"}}
+          ]}
+        ]}
+      ]}
+    ]}
+  ]
+}`
+
+func TestParseTree(t *testing.T) {
+	got, err := parseTree([]byte(tree))
+	if err != nil {
+		t.Fatalf("parseTree: %v", err)
+	}
+	want := []Window{
+		{8, "README.md - Code", "Code", "1", true},
+		{9, "~ - Alacritty", "Alacritty", "1", false},
+		// apptray's own window and i3bar are left out.
+		{13, "Mozilla Firefox", "firefox", "web", false},
+		{18, "Spotify", "Spotify", "scratchpad", false},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("parseTree =\n%+v\nwant\n%+v", got, want)
+	}
+
+	// The window you were in goes last, the rest keep their order.
+	last := focusedLast(got)
+	if last[len(last)-1].ID != 8 || last[0].ID != 9 {
+		t.Errorf("focusedLast order = %+v", last)
+	}
+}
+
+func TestParseTreeSway(t *testing.T) {
+	// Native Wayland windows under sway have an app_id and no X11 window.
+	got, err := parseTree([]byte(`{"id":1,"type":"root","nodes":[
+		{"id":2,"type":"workspace","name":"2","nodes":[
+			{"id":3,"type":"con","name":"foot","app_id":"foot","window":null}]}]}`))
+	if err != nil {
+		t.Fatalf("parseTree: %v", err)
+	}
+	if want := []Window{{3, "foot", "foot", "2", false}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("parseTree = %+v, want %+v", got, want)
+	}
+}
+
+func TestParseTreeRejectsJunk(t *testing.T) {
+	for _, junk := range []string{"", "not json", "[]", "{}"} {
+		if _, err := parseTree([]byte(junk)); err == nil {
+			t.Errorf("parseTree(%q) returned no error", junk)
+		}
+	}
+}
+
+func TestParseTreeFollowsFocusOrder(t *testing.T) {
+	// Tree order and focus order disagree: "web" comes first in the tree,
+	// but workspace 1 was focused more recently; inside it, Alacritty sits
+	// left of Code, but Code had focus last, and the floating mpv before both.
+	got, err := parseTree([]byte(`{"id":1,"type":"root","nodes":[
+		{"id":2,"type":"output","name":"eDP-1","nodes":[
+			{"id":5,"type":"con","name":"content","focus":[6,12],"nodes":[
+				{"id":12,"type":"workspace","name":"web","nodes":[
+					{"id":13,"type":"con","name":"Mozilla Firefox","window":300}]},
+				{"id":6,"type":"workspace","name":"1","focus":[10,7],"nodes":[
+					{"id":7,"type":"con","focus":[8,9],"nodes":[
+						{"id":9,"type":"con","name":"~ - Alacritty","window":201},
+						{"id":8,"type":"con","name":"README.md - Code","window":200}]}],
+				 "floating_nodes":[
+					{"id":10,"type":"floating_con","focus":[11],"nodes":[
+						{"id":11,"type":"con","name":"mpv","window":202}]}]}]}]}]}`))
+	if err != nil {
+		t.Fatalf("parseTree: %v", err)
+	}
+	var ids []int64
+	for _, w := range got {
+		ids = append(ids, w.ID)
+	}
+	if want := []int64{11, 8, 9, 13}; !reflect.DeepEqual(ids, want) {
+		t.Errorf("parseTree order = %v, want %v", ids, want)
+	}
+}

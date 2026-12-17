@@ -1,18 +1,23 @@
 # apptray
 
-A small rofi-style application launcher written in Go, for Arch Linux (X11 / i3).
-Type a few letters, press Enter, and your app opens.
+A window switcher, app launcher and command runner for i3, written in Go.
+Press one key, type a few letters, press Enter: you're on the window you wanted, or the app
+you wanted is opening.
 
-![apptray demo: fuzzy search, a search by keyword, switching tabs, opening a category, pinning an app and tagging it into a new group](docs/demo.gif)
+![apptray demo: switching to an open window, fuzzy search, finding an app by keyword, running a command, pinning an app and tagging it into a group](docs/demo.gif)
 
-- **Fuzzy search**: `fire` finds Firefox, `low` finds LibreOffice Writer
+- **Switch windows**: your open windows lead the list, most recent first, so `Enter` on its
+  own takes you back to the last one, like Alt-Tab
+- **Fuzzy search**: `fire` finds Firefox, and if Firefox is already open it offers to switch
+  to it before opening another
 - **Search by what an app does**, like rofi: `patch` finds qpwgraph, `browser` finds Firefox
-- **Three tabs**: Search, Categories (browse apps by group) and Power
-- **Pin your favorites** with `Ctrl+P`: they sit at the top, starred
-- **Tag apps into your own groups** with `Ctrl+T`, from the window itself
-- **Rebind the keys** in a config file if they clash with i3
+- **Run anything**: start with `>` to run a command, like dmenu_run; `Shift+Enter` runs it
+  in a terminal
+- **Learns what you use**: the apps you open most rise to the top
+- **Pin and tag** apps from the window itself, into groups of your own
+- **Keyboard first**, with rofi's keys (`Ctrl+N`/`Ctrl+P`), and every binding of ours can
+  be moved off the keys i3 uses
 - **Themes**: Nord, Dracula, Gruvbox, Catppuccin and more, or your own colours
-- **Keyboard first**, and `Esc` always backs out one step
 
 ## Install
 
@@ -30,48 +35,108 @@ Add to `~/.config/i3/config`, then reload it with `$mod+Shift+c`:
 
 ```
 # apptray: a floating, centred popup, like rofi
-for_window [title="^apptray$"] floating enable, border none, resize set 600 400, move position center
+for_window [title="^apptray$"] floating enable, border none, move position center
 bindsym $mod+d exec --no-startup-id ~/.local/bin/apptray
 
-# optional: open straight on the Power tab
-bindsym $mod+Shift+p exec --no-startup-id ~/.local/bin/apptray -mode power
+# optional: open straight on windows only, or as a command runner
+bindsym $mod+Tab exec --no-startup-id ~/.local/bin/apptray -mode windows
+bindsym $mod+Shift+d exec --no-startup-id ~/.local/bin/apptray -mode run
 ```
 
 - If `$mod+d` already opens dmenu or rofi, comment out that line, or pick another key.
-- Don't put it on `$mod+Shift+e`: by default i3 uses that key to exit i3.
 - The `^…$` anchors make the rule match apptray's window only, not a browser tab with
   "apptray" in its title.
-- `-mode` takes `search`, `categories` or `power`.
+- apptray sizes its own window to show whole rows, so the rule doesn't resize it.
+- `-mode` takes `search` (the default), `windows`, `browse`, or `run`, which is Search with
+  `>` already typed.
+- Window switching works under i3 and sway. Elsewhere apptray is an app launcher and
+  command runner, and the Windows tab says why it is empty.
+
+## Switching windows
+
+![switching windows: the open windows lead the list; typing "fire" offers the open Firefox window above opening Firefox again; the Windows tab finds a window by its title](docs/windows.gif)
+
+Open apptray and your windows are at the top, marked `→`, the one you used most recently
+first. The window you are in comes last, so **`Enter` straight away goes back to the
+previous window**.
+
+Type, and windows stay on top when their app matches (`fire` for Firefox) or their title
+contains what you typed. That way `Enter` takes you to the Firefox you already have open;
+`↓` `Enter` opens a new one. The **Windows** tab lists windows only, matched fuzzily on title
+and app, for when you have many.
+
+apptray asks i3 for its windows (`i3-msg -t get_tree`, or `swaymsg` under sway) each time it
+opens, so there is nothing to run in the background.
+
+## Searching and running commands
+
+![searching: fuzzy matching finds Thunderbird from "thb"; "patch" finds qpwgraph by its keywords; ">top" lists matching programs to run](docs/search.gif)
+
+Typing matches app names first, letters in order (`fire`, `thb`). After those come apps
+whose description contains what you typed: their generic name ("PipeWire Graph"), their
+keywords ("Patchbay"), their categories ("Audio") or the program they run (`code`). This is
+the information rofi searches, read from each app's `.desktop` file. When an app was found by
+something its row doesn't show, the row says so: "matches Patchbay".
+
+Apps you open often, and recently, rank higher: with an empty search they come first (after
+your pins), and when two apps match what you type about equally well, the one you use wins.
+A good name match always beats usage, though, so a rarely used app is never buried.
+
+**Commands.** Start with `>` and apptray becomes a command runner, like dmenu_run: the
+commands you ran recently first, then every program on your `$PATH`, matched as you type.
+Commands run through `sh`, so pipes, quotes, `~` and `$VARS` work as in a terminal. You don't
+always need the `>`: the last row of any search is `Run: what you typed`, so typing
+`xrandr --auto` and pressing Enter runs it.
+
+**`Shift+Enter`** runs a command inside a terminal: for programs that draw in one, like
+`htop` or `nvim`, which would otherwise run with no window. apptray uses `$TERMINAL` if you
+set it, otherwise the first terminal it finds (alacritty, kitty, foot, wezterm,
+xfce4-terminal, gnome-terminal, konsole, xterm). Apps whose `.desktop` file says
+`Terminal=true` always open in a terminal.
+
+## Pins and tags
+
+![pinning Code with Ctrl+S puts a star on it; Ctrl+T tags it into a new group, Work, which then shows in the Browse tab](docs/pins-tags.gif)
+
+**Pin** an app with `Ctrl+S` (S for star) and it moves to the top of the app list with a ★,
+so the apps you use every day are one Enter away. Press `Ctrl+S` again to unpin.
+
+**Tag** an app with `Ctrl+T`. The search box becomes a group picker: choose an existing
+group, or type a new name and press Enter. The group appears in the **Browse** tab, with the
+apps' own categories (Internet, Graphics...). A tag adds a group without taking the app out of
+its own category, so Firefox tagged "Work" still shows under Internet. To remove a tag, press
+`Ctrl+T` on the app and choose that group again.
+
+Pins, tags, the last 50 commands and when you last opened each app are saved as you go, in
+`~/.local/state/apptray/state.json`.
 
 ## Keys
 
 | Key | What it does |
 |---|---|
-| type | filter the list |
-| `↑` `↓` | move the selection |
-| `Enter` or click | open the app, or go into the category |
+| type | filter the list; start with `>` to run a command |
+| `↑` `↓`, `Ctrl+N` `Ctrl+P`, `Ctrl+J` `Ctrl+K` | move the selection |
+| `Page Up` `Page Down` | move a screenful |
+| `Enter` or click | switch to the window, open the app, run the command, or open the group |
+| `Shift+Enter` | run the command in a terminal |
 | `Tab` / `Shift+Tab` | next / previous tab (`←` `→` too, when the search box is empty) |
-| `Ctrl+P` | pin or unpin the selected app ([rebindable](#settings-file)) |
+| `Ctrl+S` | pin or unpin the selected app ([rebindable](#settings-file)) |
 | `Ctrl+T` | tag the selected app into a group ([rebindable](#settings-file)) |
-| `Esc` | back one step: clear the search, leave the category, back to Search, then close |
+| `Esc` | undo one step (clear the search, leave the group, go back to the tab apptray opened on), then close |
 
-Typing matches app names first, letters in order (`fire`, `lw`). After those come apps
-whose description contains what you typed: their generic name ("PipeWire Graph"), their
-keywords ("Patchbay"), their categories ("Audio") or the program they run (`code`). This is
-the information rofi searches, read from each app's `.desktop` file.
+`Esc` closes in one press when there is nothing to undo, so `apptray -mode windows` behaves
+like a rofi window switcher.
 
-## Pins and tags
+## Coming from rofi or dmenu
 
-**Pin** an app with `Ctrl+P` and it moves to the top of the Search tab with a ★, so the
-apps you use every day are one Enter away. Press `Ctrl+P` again to unpin.
-
-**Tag** an app with `Ctrl+T`. The search box becomes a group picker: choose an existing
-group, or type a new name and press Enter. The group appears in the Categories tab. A tag
-adds a group without taking the app out of its own category, so Firefox tagged "Work"
-still shows under Internet. To remove a tag, press `Ctrl+T` on the app and choose that
-group again.
-
-Pins and tags are saved as you make them, in `~/.local/state/apptray/state.json`.
+| You used | In apptray |
+|---|---|
+| `rofi -show drun` | `apptray` |
+| `rofi -show window` | `apptray -mode windows`, or just `apptray`: windows come first |
+| `rofi -show run`, `dmenu_run` | `apptray -mode run`, or type `>` |
+| `rofi -show combi` | `apptray`: windows, apps and commands in one list |
+| `-kb-row-down Control+n` | built in: `Ctrl+N`/`Ctrl+P` and `Ctrl+J`/`Ctrl+K` |
+| a `.rasi` theme | `[theme] name = nord`, or your own five colours |
 
 ## Themes
 
@@ -123,13 +188,12 @@ accent = #e86a33
 |---|---|
 | `mode` | `dark` or `light` overall; `system` follows your desktop |
 | `background` | the window |
-| `surface` | the search box, the tab buttons, the lines between rows |
+| `surface` | the search box |
 | `text` | app names and the search text |
-| `muted` | the lighter text: counts, subtitles, the key hint |
-| `accent` | the selected row, the active tab and the search box outline |
+| `muted` | the lighter text: subtitles, the other tabs, the key hint |
+| `accent` | the selected row, the bar under the active tab, stars, the search box outline |
 
-Colours are written `#rrggbb`, `#rgb`, or `#rrggbbaa` (with transparency). Text on the
-active tab turns black or white by itself, whichever reads better on your accent.
+Colours are written `#rrggbb`, `#rgb`, or `#rrggbbaa` (with transparency).
 
 ## Settings file
 
@@ -139,9 +203,10 @@ you want; apptray reads it each time it opens.
 ```ini
 [settings]
 tabs = bottom          # or "top"
+unfocus = close        # close when you click away, like rofi; "stay" keeps it open
 
 [keys]
-pin = alt+p            # default ctrl+p
+pin = alt+p            # default ctrl+s
 tag = ctrl+shift+t     # default ctrl+t
 
 [theme]
@@ -152,7 +217,8 @@ Work = slack; zoom; code
 Media = vlc; spotify
 ```
 
-**`[keys]`** moves pin and tag off keys that i3 (or anything else) grabs first. A binding
+**`[keys]`** moves pin and tag off keys that i3 (or anything else) grabs first. Your
+bindings win over the built-in ones: `pin = ctrl+p` pins rather than moving up. A binding
 is modifiers and a key joined with `+`:
 
 - **Modifiers:** `ctrl`, `alt`, `super` and `shift`. i3's names `mod1` (Alt) and `mod4`
@@ -174,6 +240,14 @@ filename without `.desktop` (to list them, run `ls /usr/share/applications
 ~/.local/share/applications`). Unlike tags added in the window, a group defined here
 *replaces* the app's own category.
 
+## When an app is missing
+
+apptray lists the apps in every `applications` folder the freedesktop spec names:
+`~/.local/share`, each folder in `$XDG_DATA_DIRS` (`/usr/local/share` and `/usr/share` by
+default), plus the Flatpak and Snap folders, so those apps show up even if your session never
+added them to `$XDG_DATA_DIRS`. Apps marked `NoDisplay` or `Hidden`, and settings panels,
+are left out on purpose.
+
 ## When an app does not open
 
 Each launch is logged, along with the app's own output, to
@@ -190,10 +264,10 @@ go run .                  # build and run
 go test ./...             # run the tests
 ```
 
-The packages without a GUI (`desktop`, `search`, `config`, `store`, `launcher`) need nothing
+The packages without a GUI (`desktop`, `search`, `config`, `store`, `spawn`, `wm`, `launcher`) need nothing
 but Go, so their tests also run on macOS.
 
-The demo GIF and the theme screenshots are recorded by a test, which drives the real window
+The GIFs and the theme screenshots are recorded by a test, which drives the real window
 headlessly. Re-record them after changing the UI or adding a theme (themes live in
 `internal/config/theme.go`):
 
@@ -204,9 +278,11 @@ APPTRAY_DOCS=docs go test ./internal/ui -run TestDocs
 ```
 main.go                 wiring only
 internal/desktop/       parse and scan .desktop files, launch apps
+internal/spawn/         start programs detached, terminals, programs on $PATH
 internal/search/        fuzzy matching
+internal/wm/            open windows and focusing one, through i3-msg / swaymsg
 internal/config/        ~/.config/apptray/apptray.conf
-internal/store/         pins and tags made in the window
+internal/store/         pins, tags and run history made in the window
 internal/launcher/      the rows each tab shows (no GUI imports)
 internal/ui/            the Fyne window
 ```

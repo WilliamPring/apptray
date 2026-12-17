@@ -1,5 +1,6 @@
-// Package store keeps what apptray learns on screen: the apps you pin and the
-// tags you add from the window.
+// Package store keeps what apptray learns as you use it: the apps you pin,
+// the tags you add from the window, the commands you run and when you last
+// launched each app.
 //
 // It is deliberately separate from internal/config. apptray.conf is yours: you
 // write it by hand, and apptray never rewrites it, so your comments and order
@@ -16,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 )
 
 // Store holds the pins and tags, and the file they are saved to.
@@ -32,7 +34,20 @@ type Store struct {
 type data struct {
 	Pins []string            `json:"pins,omitempty"`
 	Tags map[string][]string `json:"tags,omitempty"`
+	Runs []string            `json:"runs,omitempty"` // commands run, most recent first
+
+	// Launches holds, per app ID, when it was last launched (Unix seconds,
+	// oldest first, at most maxLaunches). It is what Frecency scores.
+	Launches map[string][]int64 `json:"launches,omitempty"`
 }
+
+// maxLaunches is how many launch times are kept per app: enough to tell a
+// daily app from one opened once, few enough that the file stays small.
+const maxLaunches = 10
+
+// maxRuns is how many commands the run history keeps. Old ones drop off the
+// end, so the file and the command list stay short.
+const maxRuns = 50
 
 // DefaultPath returns $XDG_STATE_HOME/apptray/state.json, falling back to
 // ~/.local/state/apptray/state.json, or "" if neither can be determined.
@@ -50,7 +65,7 @@ func DefaultPath() string {
 
 // Memory returns an empty store that never touches the disk. Tests use it.
 func Memory() *Store {
-	return &Store{data: data{Tags: map[string][]string{}}}
+	return &Store{data: data{Tags: map[string][]string{}, Launches: map[string][]int64{}}}
 }
 
 // Load reads path. Like config.Load, a file that does not exist is not an
@@ -75,6 +90,9 @@ func Load(path string) (*Store, error) {
 	}
 	if s.data.Tags == nil {
 		s.data.Tags = map[string][]string{} // a file with no "tags" key
+	}
+	if s.data.Launches == nil {
+		s.data.Launches = map[string][]int64{} // a file from before launches were kept
 	}
 	return s, nil
 }
@@ -129,6 +147,62 @@ func (s *Store) ToggleTag(id, group string) (bool, error) {
 	s.data.Tags[group] = append(ids, id)
 	return true, s.save()
 }
+
+// Runs returns the commands run from the window, most recent first.
+func (s *Store) Runs() []string {
+	return slices.Clone(s.data.Runs) // a copy: callers must not edit the store
+}
+
+// RecordRun puts line at the front of the run history and saves. Running a
+// command again moves it back to the front rather than listing it twice.
+func (s *Store) RecordRun(line string) error {
+	if i := slices.Index(s.data.Runs, line); i >= 0 {
+		s.data.Runs = slices.Delete(s.data.Runs, i, i+1)
+	}
+	s.data.Runs = slices.Insert(s.data.Runs, 0, line)
+	if len(s.data.Runs) > maxRuns {
+		s.data.Runs = s.data.Runs[:maxRuns]
+	}
+	return s.save()
+}
+
+// RecordLaunch notes that id was launched at now, and saves.
+func (s *Store) RecordLaunch(id string, now time.Time) error {
+	times := append(s.data.Launches[id], now.Unix())
+	if len(times) > maxLaunches {
+		times = times[len(times)-maxLaunches:] // drop the oldest
+	}
+	s.data.Launches[id] = times
+	return s.save()
+}
+
+// Frecency scores how much id is used: each launch counts, and recent ones
+// count for more, so an app you opened twenty times last year falls behind
+// one you open every morning. 0 means never launched from apptray.
+//
+// The weights are Firefox's for its address bar: a launch in the last four
+// days is worth 100, in the last two weeks 70, the last month 50, the last
+// three months 30, and anything older 10.
+func (s *Store) Frecency(id string, now time.Time) int {
+	score := 0
+	for _, t := range s.data.Launches[id] {
+		switch age := now.Sub(time.Unix(t, 0)); {
+		case age <= 4*day:
+			score += 100
+		case age <= 14*day:
+			score += 70
+		case age <= 31*day:
+			score += 50
+		case age <= 90*day:
+			score += 30
+		default:
+			score += 10
+		}
+	}
+	return score
+}
+
+const day = 24 * time.Hour
 
 // save writes the whole file, atomically: into a temporary file next to it,
 // then renamed over it. A rename within one directory either happens or does

@@ -3,10 +3,12 @@ package launcher
 import (
 	"reflect"
 	"testing"
+	"time"
 
 	"apptray/internal/config"
 	"apptray/internal/desktop"
 	"apptray/internal/store"
+	"apptray/internal/wm"
 )
 
 // fixture returns the same small world for every test: five apps, already in
@@ -43,25 +45,25 @@ func TestRows(t *testing.T) {
 		want  int
 	}{
 		{"search, no query, every app", TabSearch, "", "", 5},
-		{"search filters by name", TabSearch, "", "fire", 1},
-		{"search ignores case", TabSearch, "", "GIMP", 1},
-		{"search with no match", TabSearch, "", "zzz", 0},
+		// With a query, the last row runs it as a command: hence the +1.
+		{"search filters by name", TabSearch, "", "fire", 1 + 1},
+		{"search ignores case", TabSearch, "", "GIMP", 1 + 1},
+		{"search with no match still offers to run it", TabSearch, "", "zzz", 0 + 1},
 
-		{"categories lists the groups", TabCategories, "", "", 4},
-		{"categories filters the GROUP name, not the apps", TabCategories, "", "work", 1},
-		{"a group name that matches nothing", TabCategories, "", "zzz", 0},
+		{"browse lists the groups", TabBrowse, "", "", 4},
+		{"browse filters the GROUP name, not the apps", TabBrowse, "", "work", 1},
+		{"a group name that matches nothing", TabBrowse, "", "zzz", 0},
 
-		{"drilled in, the apps of that group", TabCategories, "Work", "", 2},
-		{"drilled in, the query filters apps", TabCategories, "Work", "sla", 1},
-		{"drilled into a group that does not exist", TabCategories, "Nope", "", 0},
+		{"drilled in, the apps of that group", TabBrowse, "Work", "", 2},
+		{"drilled in, the query filters apps", TabBrowse, "Work", "sla", 1},
+		{"drilled into a group that does not exist", TabBrowse, "Nope", "", 0},
 
-		{"power lists every action", TabPower, "", "", 3},
-		{"power filters by title", TabPower, "", "boot", 1},
+		{"a > query is a command, not a search", TabSearch, "", ">fire", 1},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := Rows(entries, cfg, store.Memory(), tt.tab, tt.open, tt.query)
+			got := (Model{Entries: entries, Config: cfg, Store: store.Memory()}).Rows(tt.tab, tt.open, tt.query)
 
 			// "No matches" must be an empty slice, never nil: the UI ranges
 			// over this and asks for len() without a nil check.
@@ -79,7 +81,7 @@ func TestRows(t *testing.T) {
 func TestRowsCategoriesAreDrillable(t *testing.T) {
 	entries, cfg := fixture()
 
-	got := Rows(entries, cfg, store.Memory(), TabCategories, "", "")
+	got := (Model{Entries: entries, Config: cfg, Store: store.Memory()}).Rows(TabBrowse, "", "")
 
 	// Map iteration order is random, so this also pins down the sort.
 	wantTitles := []string{"Graphics", "Internet", "Other", "Work"}
@@ -109,7 +111,7 @@ func TestRowsCategoriesAreDrillable(t *testing.T) {
 func TestRowsInsideAGroup(t *testing.T) {
 	entries, cfg := fixture()
 
-	got := Rows(entries, cfg, store.Memory(), TabCategories, "Work", "")
+	got := (Model{Entries: entries, Config: cfg, Store: store.Memory()}).Rows(TabBrowse, "Work", "")
 
 	wantTitles := []string{"Code", "Slack"} // the scan order, preserved
 	titles := make([]string, len(got))
@@ -125,73 +127,34 @@ func TestRowsInsideAGroup(t *testing.T) {
 	}
 }
 
-func TestCounts(t *testing.T) {
-	entries, cfg := fixture()
-
-	got := Counts(entries, cfg, store.Memory())
-
-	if len(got) != TabCount() {
-		t.Fatalf("Counts returned %d numbers, want one per tab (%d)", len(got), TabCount())
-	}
-
-	want := []int{5, 4, 3} // apps, groups, power actions
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("Counts = %v, want %v", got, want)
-	}
-}
-
-func TestParseTab(t *testing.T) {
+func TestParseMode(t *testing.T) {
 	tests := []struct {
-		in     string
-		want   Tab
-		wantOK bool
+		in        string
+		wantTab   Tab
+		wantQuery string
+		wantOK    bool
 	}{
-		{"search", TabSearch, true},
-		{"categories", TabCategories, true},
-		{"POWER", TabPower, true},
-		{"  Search  ", TabSearch, true},
-		{"nope", TabSearch, false},
-		{"", TabSearch, false},
+		{"search", TabSearch, "", true},
+		{"Windows", TabWindows, "", true},
+		{"browse", TabBrowse, "", true},
+		{"categories", TabBrowse, "", true}, // the old name keeps working
+		{"run", TabSearch, ">", true},       // Search, ready for a command
+		{"  Search  ", TabSearch, "", true},
+		{"power", TabSearch, "", false}, // not until the actions are real
+		{"nope", TabSearch, "", false},
+		{"", TabSearch, "", false},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.in, func(t *testing.T) {
-			got, ok := ParseTab(tt.in)
+			tab, query, ok := ParseMode(tt.in)
 			if ok != tt.wantOK {
-				t.Fatalf("ParseTab(%q) ok = %v, want %v", tt.in, ok, tt.wantOK)
+				t.Fatalf("ParseMode(%q) ok = %v, want %v", tt.in, ok, tt.wantOK)
 			}
-			if ok && got != tt.want {
-				t.Errorf("ParseTab(%q) = %v, want %v", tt.in, got, tt.want)
+			if ok && (tab != tt.wantTab || query != tt.wantQuery) {
+				t.Errorf("ParseMode(%q) = %v, %q, want %v, %q", tt.in, tab, query, tt.wantTab, tt.wantQuery)
 			}
 		})
-	}
-}
-
-func TestPower(t *testing.T) {
-	got := Power()
-
-	// Hand-written order, least destructive first: a mis-aimed Enter should
-	// lock the screen, not power the machine off.
-	wantTitles := []string{"Lock", "Reboot", "Poweroff"}
-	titles := make([]string, len(got))
-	for i, item := range got {
-		titles[i] = item.Title
-	}
-	if !reflect.DeepEqual(titles, wantTitles) {
-		t.Errorf("power titles = %v, want %v", titles, wantTitles)
-	}
-
-	for _, item := range got {
-		if item.Subtitle == "" {
-			t.Errorf("%q: Subtitle is empty, the row should show its command", item.Title)
-		}
-		if item.Run == nil {
-			t.Fatalf("%q: Run is nil, Enter would do nothing", item.Title)
-		}
-		// Still a stub in step 8: it logs rather than rebooting the test host.
-		if err := item.Run(); err != nil {
-			t.Errorf("%q: Run returned %v", item.Title, err)
-		}
 	}
 }
 
@@ -201,8 +164,23 @@ func TestTabNamesCoverEveryTab(t *testing.T) {
 	if TabCount() != len(TabNames) {
 		t.Fatalf("TabCount() = %d, len(TabNames) = %d", TabCount(), len(TabNames))
 	}
-	if TabNames[TabPower] != "Power" {
-		t.Errorf("TabNames[TabPower] = %q, want %q", TabNames[TabPower], "Power")
+	if TabNames[TabBrowse] != "Browse" {
+		t.Errorf("TabNames[TabBrowse] = %q, want %q", TabNames[TabBrowse], "Browse")
+	}
+}
+
+func TestEmpty(t *testing.T) {
+	entries, cfg := fixture()
+	m := Model{Entries: entries, Config: cfg, Store: store.Memory()}
+	if got := m.Empty(TabWindows, "", ""); got != "No open windows found. Switching windows needs i3 or sway." {
+		t.Errorf("no windows at all: %q", got)
+	}
+	m.Windows = []wm.Window{{ID: 1, Title: "x", Class: "x"}}
+	if got := m.Empty(TabWindows, "", "zzz"); got != `No window matches "zzz"` {
+		t.Errorf("no window matches: %q", got)
+	}
+	if got := m.Empty(TabBrowse, "Work", "zzz"); got != `Nothing in Work matches "zzz"` {
+		t.Errorf("inside a group: %q", got)
 	}
 }
 
@@ -221,7 +199,7 @@ func TestPinnedAppsLeadTheUnfilteredList(t *testing.T) {
 	s.TogglePin("slack")
 	s.TogglePin("firefox")
 
-	got := Rows(entries, cfg, s, TabSearch, "", "")
+	got := (Model{Entries: entries, Config: cfg, Store: s}).Rows(TabSearch, "", "")
 
 	// Pins first, each half still alphabetical.
 	want := []string{"Firefox", "Slack", "Code", "GIMP", "Mystery"}
@@ -239,8 +217,8 @@ func TestPinnedAppsLeadTheUnfilteredList(t *testing.T) {
 	}
 
 	// Once you type, the best match wins, pinned or not.
-	if got := Rows(entries, cfg, s, TabSearch, "", "gimp"); len(got) != 1 || got[0].Title != "GIMP" {
-		t.Errorf("query results = %v, want [GIMP]", titles(got))
+	if got := (Model{Entries: entries, Config: cfg, Store: s}).Rows(TabSearch, "", "gimp"); len(got) != 2 || got[0].Title != "GIMP" {
+		t.Errorf("query results = %v, want [GIMP Run: gimp]", titles(got))
 	}
 }
 
@@ -250,11 +228,11 @@ func TestScreenTagsAddToGroups(t *testing.T) {
 	s.ToggleTag("firefox", "Favorites")
 
 	// A new group appears in Categories, holding the tagged app...
-	if got := Rows(entries, cfg, s, TabCategories, "Favorites", ""); !reflect.DeepEqual(titles(got), []string{"Firefox"}) {
+	if got := (Model{Entries: entries, Config: cfg, Store: s}).Rows(TabBrowse, "Favorites", ""); !reflect.DeepEqual(titles(got), []string{"Firefox"}) {
 		t.Errorf("Favorites holds %v, want [Firefox]", titles(got))
 	}
 	// ...which stays in its category too: screen tags add, they don't move.
-	if got := Rows(entries, cfg, s, TabCategories, "Internet", ""); !reflect.DeepEqual(titles(got), []string{"Firefox"}) {
+	if got := (Model{Entries: entries, Config: cfg, Store: s}).Rows(TabBrowse, "Internet", ""); !reflect.DeepEqual(titles(got), []string{"Firefox"}) {
 		t.Errorf("Internet holds %v, want [Firefox]", titles(got))
 	}
 }
@@ -272,7 +250,7 @@ func TestTagRows(t *testing.T) {
 		return m
 	}
 
-	rows := byTitle(TagRows(entries, cfg, s, "firefox", ""))
+	rows := byTitle((Model{Entries: entries, Config: cfg, Store: s}).TagRows("firefox", ""))
 	if rows["Internet"].Run != nil {
 		t.Error("Internet: Firefox is in it by category, nothing to toggle")
 	}
@@ -309,15 +287,191 @@ func TestTagRowsNewGroup(t *testing.T) {
 		{"  Music  ", []string{"New group: Music"}},             // trimmed
 	}
 	for _, tt := range tests {
-		got := titles(TagRows(entries, cfg, s, "gimp", tt.query))
+		got := titles((Model{Entries: entries, Config: cfg, Store: s}).TagRows("gimp", tt.query))
 		if !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("TagRows(%q) = %v, want %v", tt.query, got, tt.want)
 		}
 	}
 
-	rows := TagRows(entries, cfg, s, "gimp", "Music")
+	rows := (Model{Entries: entries, Config: cfg, Store: s}).TagRows("gimp", "Music")
 	rows[0].Run()
 	if !s.HasTag("gimp", "Music") {
 		t.Error("running the New group row should create the group with the app in it")
+	}
+}
+
+func TestSearchEndsWithARunRow(t *testing.T) {
+	entries, cfg := fixture()
+	m := Model{Entries: entries, Config: cfg, Store: store.Memory()}
+
+	got := m.Rows(TabSearch, "", "  htop -d 5 ")
+	last := got[len(got)-1]
+	if last.Title != "Run: htop -d 5" || last.Run == nil || last.Terminal == nil {
+		t.Errorf("last row = %+v, want a runnable \"Run: htop -d 5\" (trimmed)", last)
+	}
+	if got := m.Rows(TabSearch, "", ""); len(got) != 5 {
+		t.Errorf("an empty query should offer no run row: %v", titles(got))
+	}
+}
+
+func TestRunRows(t *testing.T) {
+	entries, cfg := fixture()
+	s := store.Memory()
+	s.RecordRun("htop")
+	s.RecordRun("git status") // most recent
+	m := Model{Entries: entries, Config: cfg, Store: s,
+		Programs: []string{"git", "gitk", "htop", "nvim", "vim"}}
+
+	tests := []struct {
+		query string
+		want  []string
+	}{
+		// History first, most recent first; then programs. htop is listed
+		// once: it is in the history, so not again as a program.
+		{"", []string{"git status", "htop", "git", "gitk", "nvim", "vim"}},
+		// Fuzzy, best match first: "vim" spells vim out, nvim only contains it.
+		{"vim", []string{"vim", "nvim"}},
+		// Nothing exact: offer to run it as typed.
+		{"gi", []string{"git status", "git", "gitk", "Run: gi"}},
+		{"./build.sh", []string{"Run: ./build.sh"}},
+		// A whole command line: run it, then the history that contains it.
+		{"git st", []string{"Run: git st", "git status"}},
+		{"ls | wc -l", []string{"Run: ls | wc -l"}},
+	}
+	for _, tt := range tests {
+		if got := titles(m.Rows(TabSearch, "", ">"+tt.query)); !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("Search %q = %q, want %q", ">"+tt.query, got, tt.want)
+		}
+	}
+	// A space after the > is fine: "> vim" is ">vim".
+	if got := titles(m.Rows(TabSearch, "", "> vim")); !reflect.DeepEqual(got, []string{"vim", "nvim"}) {
+		t.Errorf(`Search "> vim" = %q`, got)
+	}
+
+	for _, item := range m.Rows(TabSearch, "", ">") {
+		if item.Run == nil || item.Terminal == nil || item.Kind != KindCommand {
+			t.Errorf("%q: every command row needs Run, Terminal and KindCommand", item.Title)
+		}
+	}
+}
+
+func TestMostUsedAppsRankHigher(t *testing.T) {
+	entries, cfg := fixture()
+	s := store.Memory()
+	now := time.Now()
+	for range 3 {
+		s.RecordLaunch("slack", now)
+	}
+	s.RecordLaunch("gimp", now)
+	s.TogglePin("mystery")
+	m := Model{Entries: entries, Config: cfg, Store: s}
+
+	// Pinned first, then most used, then the rest alphabetically.
+	want := []string{"Mystery", "Slack", "GIMP", "Code", "Firefox"}
+	if got := titles(m.Rows(TabSearch, "", "")); !reflect.DeepEqual(got, want) {
+		t.Errorf("titles = %v, want %v", got, want)
+	}
+	// The caller's slice is not reordered.
+	if entries[0].ID != "code" {
+		t.Errorf("ranking reordered the caller's entries")
+	}
+}
+
+func TestAppRowsSayWhatAnAppIs(t *testing.T) {
+	entries := []desktop.Entry{
+		{ID: "firefox", Name: "Firefox", GenericName: "Firefox"},
+		{ID: "qpwgraph", Name: "qpwgraph", GenericName: "PipeWire Graph",
+			Keywords: []string{"Patchbay"}, Categories: []string{"AudioVideo"}},
+	}
+	m := Model{Entries: entries, Config: config.Default(), Store: store.Memory()}
+
+	rows := m.Rows(TabSearch, "", "")
+	if rows[1].Detail != "PipeWire Graph" {
+		t.Errorf("qpwgraph Detail = %q, want its generic name", rows[1].Detail)
+	}
+	if rows[0].Detail != "" {
+		t.Errorf("Firefox Detail = %q: a generic name equal to the name adds nothing", rows[0].Detail)
+	}
+
+	// Found by a keyword the row doesn't show: the subtitle says which.
+	if got := m.Rows(TabSearch, "", "patch")[0].Subtitle; got != "matches Patchbay · Media" {
+		t.Errorf("subtitle = %q, want %q", got, "matches Patchbay · Media")
+	}
+	// Found by the generic name, which the row already shows: no repeat.
+	if got := m.Rows(TabSearch, "", "pipewire")[0].Subtitle; got != "Media" {
+		t.Errorf("subtitle = %q, want just the group", got)
+	}
+	// Found by name: nothing to explain.
+	if got := m.Rows(TabSearch, "", "qpw")[0].Subtitle; got != "Media" {
+		t.Errorf("subtitle = %q, want just the group", got)
+	}
+}
+
+func TestWindowRows(t *testing.T) {
+	m := Model{Store: store.Memory(), Windows: []wm.Window{
+		{ID: 1, Title: "~ - Alacritty", Class: "Alacritty", Workspace: "1"},
+		{ID: 2, Title: "Mozilla Firefox", Class: "firefox", Workspace: "web"},
+		{ID: 3, Title: "README.md - Code", Class: "Code", Workspace: "1", Focused: true},
+	}}
+
+	tests := []struct {
+		query string
+		want  []string
+	}{
+		{"", []string{"~ - Alacritty", "Mozilla Firefox", "README.md - Code"}}, // wm.List's order
+		{"readme", []string{"README.md - Code"}},                               // by title
+		{"code", []string{"README.md - Code"}},                                 // by app
+		{"zzz", nil},
+	}
+	for _, tt := range tests {
+		got := m.Rows(TabWindows, "", tt.query)
+		if gotTitles := titles(got); !(len(gotTitles) == 0 && tt.want == nil) && !reflect.DeepEqual(gotTitles, tt.want) {
+			t.Errorf("Windows %q = %q, want %q", tt.query, gotTitles, tt.want)
+		}
+	}
+
+	row := m.Rows(TabWindows, "", "fire")[0]
+	if row.Subtitle != "workspace web" || row.Run == nil || row.Kind != KindWindow {
+		t.Errorf("Firefox row = %+v, want the workspace as Subtitle, a Run, and KindWindow", row)
+	}
+	// The title already says Firefox: the app is not repeated after it.
+	if row.Detail != "" {
+		t.Errorf("Firefox row Detail = %q, want none", row.Detail)
+	}
+	// Where the title does not say which app it is, the row does.
+	m.Windows = []wm.Window{{ID: 5, Title: "nvim notes.md", Class: "Alacritty", Workspace: "2"}}
+	if got := m.Rows(TabWindows, "", "")[0].Detail; got != "Alacritty" {
+		t.Errorf("nvim row Detail = %q, want Alacritty", got)
+	}
+}
+
+func TestSearchPutsWindowsFirst(t *testing.T) {
+	entries, cfg := fixture()
+	m := Model{Entries: entries, Config: cfg, Store: store.Memory(), Windows: []wm.Window{
+		{ID: 2, Title: "Mozilla Firefox", Class: "firefox", Workspace: "web"},
+		{ID: 4, Title: "Inbox - Thunderbird", Class: "thunderbird", Workspace: "mail"},
+	}}
+
+	// No query: every window, most recent first, then the apps.
+	want := []string{"Mozilla Firefox", "Inbox - Thunderbird", "Code", "Firefox", "GIMP", "Mystery", "Slack"}
+	if got := titles(m.Rows(TabSearch, "", "")); !reflect.DeepEqual(got, want) {
+		t.Errorf("no query = %q, want %q", got, want)
+	}
+
+	// "fire": switch to the open Firefox, above opening a new one.
+	got := m.Rows(TabSearch, "", "fire")
+	if titles(got)[0] != "Mozilla Firefox" || got[0].Kind != KindWindow || titles(got)[1] != "Firefox" {
+		t.Errorf("fire = %q, want the window, then the app", titles(got))
+	}
+
+	// A title only matches as typed, not fuzzily: "ix" is not in
+	// "Inbox - Thunderbird" as typed, though its letters are, in order.
+	for _, item := range m.Rows(TabSearch, "", "ix") {
+		if item.Kind == KindWindow && item.Title == "Inbox - Thunderbird" {
+			t.Errorf(`"ix" matched Thunderbird's title fuzzily`)
+		}
+	}
+	if got := titles(m.Rows(TabSearch, "", "inbox")); got[0] != "Inbox - Thunderbird" {
+		t.Errorf("inbox = %q, want Thunderbird's window first", got)
 	}
 }

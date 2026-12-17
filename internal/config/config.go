@@ -49,10 +49,14 @@ var friendly = map[string]string{
 
 // Config is the parsed contents of apptray.conf.
 type Config struct {
-	TabsAt string              // TabsBottom (default) or TabsTop
-	Groups map[string][]string // group name -> desktop file IDs
-	Keys   Keys                // the rebindable shortcuts, from [keys]
-	Theme  Theme               // colours, from [theme]
+	TabsAt string // TabsBottom (default) or TabsTop
+	// CloseOnUnfocus closes the window when you click or switch away from
+	// it, as rofi does (the default). "unfocus = stay" in [settings] turns
+	// it off.
+	CloseOnUnfocus bool
+	Groups         map[string][]string // group name -> desktop file IDs
+	Keys           Keys                // the rebindable shortcuts, from [keys]
+	Theme          Theme               // colours, from [theme]
 
 	// Warnings are problems Load worked around, such as a key binding it
 	// could not read. Not errors: a typo should never stop apptray opening.
@@ -63,7 +67,7 @@ type Config struct {
 
 // Default returns the config used when there is no file.
 func Default() Config {
-	return Config{TabsAt: TabsBottom, Groups: map[string][]string{}, Keys: DefaultKeys()}
+	return Config{TabsAt: TabsBottom, CloseOnUnfocus: true, Groups: map[string][]string{}, Keys: DefaultKeys()}
 }
 
 // DefaultPath returns $XDG_CONFIG_HOME/apptray/apptray.conf, falling back to
@@ -131,9 +135,17 @@ func Load(path string) (Config, error) {
 		case "settings":
 			// Unknown keys, and unknown values for known keys, are ignored
 			// rather than fatal: a typo should never stop apptray opening.
-			if strings.EqualFold(key, "tabs") {
+			switch strings.ToLower(key) {
+			case "tabs":
 				if v := strings.ToLower(value); v == TabsTop || v == TabsBottom {
 					c.TabsAt = v
+				}
+			case "unfocus":
+				switch strings.ToLower(value) {
+				case "close":
+					c.CloseOnUnfocus = true
+				case "stay":
+					c.CloseOnUnfocus = false
 				}
 			}
 		case "groups":

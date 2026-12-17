@@ -19,18 +19,19 @@ import (
 	"apptray/internal/desktop"
 	"apptray/internal/launcher"
 	"apptray/internal/store"
+	"apptray/internal/wm"
 )
 
-// TestDocs records the README's pictures: the demo GIF, and a screenshot of
-// every built-in theme. It drives the real window, built by the same build()
-// that Run uses, through Fyne's headless test driver, so no display or screen
-// recorder is needed and the pictures can never drift from the code. It is
-// skipped unless asked for:
+// TestDocs records the README's pictures: a GIF of each feature, a demo GIF
+// of them all, and a screenshot of every built-in theme. It drives the real
+// window, built by the same build() that Run uses, through Fyne's headless
+// test driver, so no display or screen recorder is needed and the pictures
+// can never drift from the code. It is skipped unless asked for:
 //
 //	APPTRAY_DOCS=docs go test ./internal/ui -run TestDocs
 //
-// It writes docs/demo.gif and docs/themes/<name>.png. A relative path is
-// taken from the repository root.
+// It writes docs/*.gif and docs/themes/<name>.png. A relative path is taken
+// from the repository root.
 func TestDocs(t *testing.T) {
 	dir := os.Getenv("APPTRAY_DOCS")
 	if dir == "" {
@@ -42,8 +43,16 @@ func TestDocs(t *testing.T) {
 
 	a := test.NewApp()
 	defer test.NewApp() // leave a fresh app behind for any later test
+	a.Settings().SetTheme(newTheme(config.Theme{Mode: config.ModeDark}))
 
-	recordDemo(t, a, filepath.Join(dir, "demo.gif"))
+	record(t, a, filepath.Join(dir, "windows.gif"), windowsScript)
+	record(t, a, filepath.Join(dir, "search.gif"), searchScript)
+	record(t, a, filepath.Join(dir, "pins-tags.gif"), pinsTagsScript)
+	record(t, a, filepath.Join(dir, "demo.gif"), func(s *session) {
+		windowsScript(s)
+		searchScript(s)
+		pinsTagsScript(s)
+	})
 
 	for _, name := range config.ThemeNames() {
 		th, _ := config.LookupTheme(name)
@@ -52,75 +61,96 @@ func TestDocs(t *testing.T) {
 		}
 		a.Settings().SetTheme(newTheme(th))
 		w := a.NewWindow("apptray")
-		w.Resize(fyne.NewSize(460, 300))
 		st := store.Memory()
 		st.TogglePin("code") // so the shot shows a star too
-		build(w, demoApps(), config.Default(), st, launcher.TabSearch)
+		v := build(w, demoModel(st), launcher.TabSearch, "")
+		w.Resize(fyne.NewSize(480, v.heightFor(7)))
 		writePNG(t, filepath.Join(dir, "themes", name+".png"), w.Canvas().Capture())
 		w.Close()
 	}
 }
 
-// recordDemo plays a short session (search, tabs, a category, pin, tag)
-// and writes it to out as a GIF.
-func recordDemo(t *testing.T, a fyne.App, out string) {
-	a.Settings().SetTheme(newTheme(config.Theme{Mode: config.ModeDark}))
+// session is one recording: a fresh window, keys to press, frames to keep.
+type session struct {
+	w     fyne.Window
+	input *searchEntry
+	rec   recorder
+}
+
+func (s *session) hold(cs int) { s.rec.frame(s.w.Canvas().Capture(), cs) }
+
+func (s *session) key(name fyne.KeyName, cs int) {
+	s.input.TypedKey(&fyne.KeyEvent{Name: name})
+	s.hold(cs)
+}
+
+func (s *session) ctrl(name fyne.KeyName, cs int) {
+	s.input.TypedShortcut(&fynedesktop.CustomShortcut{KeyName: name, Modifier: fyne.KeyModifierControl})
+	s.hold(cs)
+}
+
+func (s *session) typing(text string, cs int) {
+	for _, r := range text {
+		s.input.TypedRune(r)
+		s.hold(16)
+	}
+	s.hold(cs)
+}
+
+// record plays script in a fresh window and writes what it showed to out.
+// A store in memory: recording must not touch your real pins.
+func record(t *testing.T, a fyne.App, out string, script func(*session)) {
 	w := a.NewWindow("apptray")
-	w.Resize(fyne.NewSize(560, 380))
 	defer w.Close()
-
-	// A store in memory: recording the demo must not touch your real pins.
-	input := build(w, demoApps(), config.Default(), store.Memory(), launcher.TabSearch)
-
-	var rec recorder
-	hold := func(cs int) { rec.frame(w.Canvas().Capture(), cs) }
-	key := func(name fyne.KeyName, cs int) {
-		input.TypedKey(&fyne.KeyEvent{Name: name})
-		hold(cs)
-	}
-	ctrl := func(name fyne.KeyName, cs int) {
-		input.TypedShortcut(&fynedesktop.CustomShortcut{KeyName: name, Modifier: fyne.KeyModifierControl})
-		hold(cs)
-	}
-	typing := func(s string) {
-		for _, r := range s {
-			input.TypedRune(r)
-			hold(18)
-		}
-		hold(110)
-	}
-
-	hold(150) // every app, alphabetical
-
-	typing("fire") // fuzzy search
-	key(fyne.KeyEscape, 60)
-	typing("patch") // no name matches: qpwgraph is found by its keywords
-	key(fyne.KeyEscape, 60)
-
-	key(fyne.KeyTab, 120) // Categories
-	key(fyne.KeyDown, 40)
-	key(fyne.KeyReturn, 140) // drill into Games
-	key(fyne.KeyEscape, 50)
-	key(fyne.KeyTab, 120) // Power
-	key(fyne.KeyTab, 60)  // wraps back to Search
-
-	key(fyne.KeyDown, 40)
-	key(fyne.KeyDown, 60)
-	ctrl(fyne.KeyP, 160) // pin Code: it jumps to the top with a star
-
-	ctrl(fyne.KeyT, 90) // tag it
-	typing("Work")
-	key(fyne.KeyReturn, 140) // "New group: Work"
-
-	key(fyne.KeyTab, 60) // Categories...
-	typing("wo")         // ...where Work is now a group of its own
+	v := build(w, demoModel(store.Memory()), launcher.TabSearch, "")
+	w.Resize(fyne.NewSize(600, v.heightFor(8)))
+	s := &session{w: w, input: v.input}
+	script(s)
 
 	f := create(t, out)
 	defer f.Close()
-	if err := gif.EncodeAll(f, rec.gif()); err != nil {
+	if err := gif.EncodeAll(f, s.rec.gif()); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("wrote %s (%d frames)", out, len(rec.frames))
+	t.Logf("wrote %s (%d frames)", out, len(s.rec.frames))
+}
+
+// windowsScript: the open windows lead Search, and typing an app that is
+// already open offers to switch to it before opening another.
+func windowsScript(s *session) {
+	s.hold(170)               // windows first, most recent first, then apps
+	s.typing("fire", 150)     // switch to the open Firefox, or open a new one
+	s.key(fyne.KeyEscape, 40) //
+	s.key(fyne.KeyTab, 90)    // the Windows tab: only windows
+	s.typing("notes", 150)    // matches titles too
+	s.key(fyne.KeyEscape, 30) //
+	s.key(fyne.KeyEscape, 60) // back to Search
+}
+
+// searchScript: fuzzy search, keywords, and > for commands.
+func searchScript(s *session) {
+	s.typing("thb", 120) // fuzzy: Thunderbird
+	s.key(fyne.KeyEscape, 40)
+	s.typing("patch", 150) // no name matches: qpwgraph is found by its keywords
+	s.key(fyne.KeyEscape, 40)
+	s.typing(">", 90)    // a command: history and programs on $PATH
+	s.typing("top", 150) // Enter runs it, Shift+Enter runs it in a terminal
+	s.key(fyne.KeyEscape, 60)
+}
+
+// pinsTagsScript: pin an app, then tag it into a group of your own.
+func pinsTagsScript(s *session) {
+	s.typing("code", 60)
+	s.key(fyne.KeyDown, 50) // past the open window, onto the app
+	s.ctrl(fyne.KeyS, 150)  // pin it
+	s.ctrl(fyne.KeyT, 90)   // tag it
+	s.typing("Work", 60)
+	s.key(fyne.KeyReturn, 160) // "New group: Work"; Code is pinned, up top
+	s.key(fyne.KeyTab, 20)
+	s.key(fyne.KeyTab, 60) // Browse,
+	s.typing("wo", 160)    // where Work is now a group of its own
+	s.key(fyne.KeyEscape, 20)
+	s.key(fyne.KeyEscape, 60)
 }
 
 func writePNG(t *testing.T, path string, img image.Image) {
@@ -143,6 +173,24 @@ func create(t *testing.T, path string) *os.File {
 		t.Fatal(err)
 	}
 	return f
+}
+
+// demoModel is the demo's world: the apps below and a handful of programs,
+// with st for pins and history.
+func demoModel(st *store.Store) launcher.Model {
+	return launcher.Model{
+		Entries:  demoApps(),
+		Config:   config.Default(),
+		Store:    st,
+		Programs: []string{"btop", "git", "htop", "nvim", "ssh", "top", "vim"},
+		// Most recent first, the one you came from last, as wm.List gives them.
+		Windows: []wm.Window{
+			{ID: 1, Title: "README.md - apptray - Code", Class: "Code", Workspace: "1"},
+			{ID: 2, Title: "Release notes - Mozilla Firefox", Class: "firefox", Workspace: "web"},
+			{ID: 3, Title: "nvim notes.md", Class: "Alacritty", Workspace: "2"},
+			{ID: 4, Title: "~/repos/apptray - Alacritty", Class: "Alacritty", Workspace: "1", Focused: true},
+		},
+	}
 }
 
 // demoApps is a believable menu, so the demo shows apptray rather than

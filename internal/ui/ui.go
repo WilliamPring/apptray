@@ -2,18 +2,19 @@ package ui
 
 import (
 	"fmt"
+	"image/color"
 	"log"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	fynedesktop "fyne.io/fyne/v2/driver/desktop" // renamed: apptray has its own desktop package
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
 	"apptray/internal/config"
-	"apptray/internal/desktop"
 	"apptray/internal/launcher"
-	"apptray/internal/store"
 )
 
 // searchEntry is a text entry that hands the navigation keys back to the
@@ -46,7 +47,7 @@ func (e *searchEntry) TypedKey(key *fyne.KeyEvent) {
 	e.Entry.TypedKey(key)
 }
 
-// TypedShortcut is where Ctrl+P and Ctrl+T arrive: Fyne turns a key pressed
+// TypedShortcut is where the pin and tag keys, and Ctrl+N/P, arrive: Fyne turns a key pressed
 // with Ctrl (or Alt, or Super) into a CustomShortcut instead of a TypedKey.
 // Anything we do not claim, such as Ctrl+V, goes on to widget.Entry as usual.
 func (e *searchEntry) TypedShortcut(s fyne.Shortcut) {
@@ -67,7 +68,7 @@ func shiftHeld() bool {
 	return ok && d.CurrentKeyModifiers()&fyne.KeyModifierShift != 0
 }
 
-// row is one line of the list: a title on the left, a subtitle on the right.
+// row is one line of the list: a mark, the title, and a subtitle on the right.
 //
 // It handles its own taps so that a click activates the row, the way Enter
 // does. Leaving clicks to the List does not work for two reasons: List.Select
@@ -75,18 +76,23 @@ func shiftHeld() bool {
 // and a click on a list item moves keyboard focus off the search box.
 type row struct {
 	widget.BaseWidget
-	title    *widget.Label
+	mark     *canvas.Text     // ★ pinned, → window, › command; blank for the rest
+	title    *widget.RichText // rich: the name, then the generic name lighter
 	subtitle *widget.RichText // rich, so it can be lighter than the title
 	box      *fyne.Container
 	onTap    func()
 }
 
 func newRow() *row {
-	r := &row{title: widget.NewLabel(""), subtitle: widget.NewRichText()}
+	r := &row{mark: canvas.NewText("", color.Black), title: widget.NewRichText(), subtitle: widget.NewRichText()}
+	r.mark.Alignment = fyne.TextAlignCenter
 	r.title.Truncation = fyne.TextTruncateEllipsis // a long name gives way, not the subtitle
+	// The mark sits in a column of its own, the same width on every row, so
+	// titles line up whether or not they carry one.
+	markColumn := container.New(fixedWidth(2*theme.TextSize()), r.mark)
 	// Border: the subtitle keeps its natural width on the right edge and the
 	// title gets whatever is left.
-	r.box = container.NewBorder(nil, nil, nil, r.subtitle, r.title)
+	r.box = container.NewBorder(nil, nil, markColumn, r.subtitle, r.title)
 	r.ExtendBaseWidget(r)
 	return r
 }
@@ -95,10 +101,16 @@ func newRow() *row {
 // when it is laid out, not when a label's text changes, so it is refreshed
 // here; without that, a recycled row keeps the layout of its previous, or
 // empty, text and the subtitle is cut off at the edge.
-func (r *row) set(title, subtitle string) {
-	r.title.SetText(title)
-	// Lighter than the title, like the counts: the name is what you scan for.
-	r.subtitle.Segments = []widget.RichTextSegment{&widget.TextSegment{Text: subtitle, Style: dimStyle}}
+func (r *row) set(item launcher.Item) {
+	r.mark.Text, r.mark.Color = mark(item)
+	r.mark.Refresh()
+	r.title.Segments = []widget.RichTextSegment{&widget.TextSegment{Text: item.Title, Style: widget.RichTextStyleInline}}
+	if item.Detail != "" {
+		r.title.Segments = append(r.title.Segments, &widget.TextSegment{Text: "  " + item.Detail, Style: dimStyle})
+	}
+	r.title.Refresh()
+	// Lighter than the title: the name is what you scan for.
+	r.subtitle.Segments = []widget.RichTextSegment{&widget.TextSegment{Text: subtitle(item), Style: dimStyle}}
 	r.subtitle.Refresh()
 	r.box.Refresh()
 }
@@ -113,26 +125,72 @@ func (r *row) Tapped(*fyne.PointEvent) {
 	}
 }
 
-// Run opens the launcher window on startTab and blocks until it is closed.
-func Run(entries []desktop.Entry, cfg config.Config, st *store.Store, startTab launcher.Tab) {
+// fixedWidth lays its objects out on top of each other, all exactly this
+// wide and as tall as the tallest wants.
+type fixedWidth float32
+
+func (f fixedWidth) MinSize(objects []fyne.CanvasObject) fyne.Size {
+	var h float32
+	for _, o := range objects {
+		h = max(h, o.MinSize().Height)
+	}
+	return fyne.NewSize(float32(f), h)
+}
+
+func (f fixedWidth) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+	for _, o := range objects {
+		o.Move(fyne.NewPos(0, 0))
+		o.Resize(size)
+	}
+}
+
+// visibleRows is how many rows the window is sized to show.
+const visibleRows = 9
+
+// Run opens the launcher window on startTab, with startQuery already typed
+// into the search box, and blocks until it is closed.
+func Run(m launcher.Model, startTab launcher.Tab, startQuery string) {
 	a := app.New()
-	a.Settings().SetTheme(newTheme(cfg.Theme))
+	a.Settings().SetTheme(newTheme(m.Config.Theme))
 	w := a.NewWindow("apptray") // i3 will match on this title
-	build(w, entries, cfg, st, startTab)
-	w.Resize(fyne.NewSize(600, 400))
+	v := build(w, m, startTab, startQuery)
+	if m.Config.CloseOnUnfocus {
+		// Clicking or switching away closes the launcher, as rofi does:
+		// the moment you look elsewhere you have changed your mind.
+		a.Lifecycle().SetOnExitedForeground(w.Close)
+	}
+	w.Resize(fyne.NewSize(600, v.heightFor(visibleRows)))
 	w.CenterOnScreen()
 	w.ShowAndRun()
 }
 
-// build puts the launcher into w and returns the search box, which holds the
-// focus and receives every key. It is separate from Run so the window can be
+// view is what build makes: the parts Run and the demo need afterwards.
+type view struct {
+	input   *searchEntry // holds the focus and receives every key
+	list    *widget.List
+	content fyne.CanvasObject
+}
+
+// heightFor is the window height that shows exactly n rows: never a row cut
+// in half at the bottom edge, which makes a list look broken.
+func (v view) heightFor(n int) float32 {
+	// The window pads its content on every side; MinSize does not count that.
+	chrome := v.content.MinSize().Height - v.list.MinSize().Height + 2*theme.Padding()
+	pitch := newRow().MinSize().Height + theme.Padding() // the list puts padding between rows
+	return chrome + float32(n)*pitch - theme.Padding()
+}
+
+// build puts the launcher into w. It is separate from Run so the window can be
 // built without being shown: the README demo (demo_test.go) drives it with
 // Fyne's test driver and records what it draws.
-func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.Store, startTab launcher.Tab) *searchEntry {
+//
+// startTab and startQuery are "home": where Esc returns to, and closes from.
+func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery string) view {
+	cfg, st := m.Config, m.Store
 	// The whole window is derived from these. Every key handler changes one
 	// of them and then calls refresh.
 	tab := startTab
-	open := ""  // category drilled into, "" when not
+	open := ""  // group drilled into in Browse, "" when not
 	query := "" // the entry's text
 	var rows []launcher.Item
 	selected := 0
@@ -148,7 +206,7 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 	// each other: a row's tap calls activate, activate refreshes the list.
 	var (
 		list     *widget.List
-		activate func()
+		activate func(inTerminal bool)
 		buttons  []*tabButton
 	)
 	input := newSearchEntry()
@@ -159,20 +217,21 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 		hint.Segments = []widget.RichTextSegment{&widget.TextSegment{Text: text, Style: dimStyle}}
 		hint.Refresh()
 	}
+	empty := widget.NewRichText() // shown over the list when it has no rows
 
 	list = widget.NewList(
 		func() int { return len(rows) },
 		func() fyne.CanvasObject { return newRow() },
 		func(i widget.ListItemID, o fyne.CanvasObject) {
 			r := o.(*row)
-			r.set(title(rows[i]), subtitle(rows[i]))
+			r.set(rows[i])
 			// Rows are recycled as the list scrolls, so the tap handler is
 			// rebound to this index every time the row is filled in.
 			r.onTap = func() {
 				selected = i
 				list.Select(i)
 				w.Canvas().Focus(input) // keep typing working after a click
-				activate()
+				activate(false)
 			}
 		},
 	)
@@ -181,9 +240,9 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 	// The one place the list is rebuilt. Every handler below ends here.
 	refresh := func() {
 		if tagging != nil {
-			rows = launcher.TagRows(entries, cfg, st, tagging.ID, query)
+			rows = m.TagRows(tagging.ID, query)
 		} else {
-			rows = launcher.Rows(entries, cfg, st, tab, open, query)
+			rows = m.Rows(tab, open, query)
 		}
 		list.UnselectAll()
 		list.Refresh()
@@ -191,20 +250,33 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 		selected = 0
 		if len(rows) > 0 {
 			list.Select(0) // also scrolls the row into view
+			empty.Hide()
+		} else {
+			empty.Segments = []widget.RichTextSegment{&widget.TextSegment{Text: m.Empty(tab, open, query), Style: dimStyle}}
+			empty.Refresh()
+			empty.Show()
 		}
 
 		// The breadcrumb: where you are, then how many rows, in lighter text.
 		segments := []widget.RichTextSegment{
-			&widget.TextSegment{Text: crumb(tab, open), Style: widget.RichTextStyleInline},
+			&widget.TextSegment{Text: crumb(tab, open, query), Style: widget.RichTextStyleInline},
 			&widget.TextSegment{Text: fmt.Sprintf(" (%d)", len(rows)), Style: dimStyle},
 		}
-		setHint(fmt.Sprintf("Enter open · %s pin · %s tag · Tab switch · Esc back", cfg.Keys.Pin, cfg.Keys.Tag))
-		if tagging != nil {
+		input.SetPlaceHolder(placeholder(tab, open))
+		switch {
+		case tagging != nil:
 			segments = []widget.RichTextSegment{&widget.TextSegment{
 				Text:  fmt.Sprintf("Tag %s: pick a group or type a new one", tagging.Title),
 				Style: widget.RichTextStyleInline,
 			}}
 			setHint("Enter add / remove · Esc cancel")
+			input.SetPlaceHolder("Group name...")
+		case tab == launcher.TabSearch && launcher.IsCommand(query):
+			setHint("Enter run · Shift+Enter in a terminal · Esc back")
+		case tab == launcher.TabWindows:
+			setHint("Enter switch to it · Tab next tab · Esc back")
+		default:
+			setHint(fmt.Sprintf("Enter open · %s pin · %s tag · > run a command · Tab next tab", cfg.Keys.Pin, cfg.Keys.Tag))
 		}
 		if status != "" {
 			segments = append(segments,
@@ -214,12 +286,22 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 		breadcrumb.Segments = segments
 		breadcrumb.Refresh()
 
-		// Counts change as you tag (a new group adds a category), so the
-		// labels are rebuilt here rather than once at startup.
-		counts := launcher.Counts(entries, cfg, st)
 		for i, b := range buttons {
-			b.set(launcher.TabNames[i], counts[i], launcher.Tab(i) == tab)
+			b.set(launcher.TabNames[i], launcher.Tab(i) == tab)
 		}
+	}
+
+	// setQuery puts q in the search box with the cursor after it, so typing
+	// carries on from there, and refreshes. SetText leaves the cursor where it
+	// was, and fires OnChanged (which refreshes) only if the text changed.
+	setQuery := func(q string) {
+		if input.Text == q {
+			refresh()
+		} else {
+			input.SetText(q)
+		}
+		input.CursorColumn = len([]rune(q))
+		input.Refresh()
 	}
 
 	// selectID moves the selection to the app id, if it is in the list.
@@ -242,26 +324,28 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 		return rows[selected], true
 	}
 
-	// stopTagging puts the search box back to searching. It does not refresh;
-	// every caller goes on to change something else and refreshes then.
+	// stopTagging puts the search box back to searching.
 	stopTagging := func() {
 		tagging = nil
-		input.SetPlaceHolder("Search apps...")
-		input.SetText("") // fires OnChanged only if there was text
+		setQuery("")
 	}
 
 	// setTab wraps in both directions. The query survives the switch on
-	// purpose: tabbing out of a category turns a scoped search into a global
-	// one. The open category does not — you have left it.
+	// purpose: tabbing from Search to Windows narrows the same search. A
+	// command does not, as it means nothing outside Search; nor does a group
+	// name being typed for a tag. The open group is left behind too.
 	setTab := func(t launcher.Tab) {
-		if tagging != nil {
-			stopTagging()
-		}
+		wasTagging := tagging != nil
+		tagging = nil
 		n := launcher.TabCount()
 		tab = launcher.Tab(((int(t) % n) + n) % n)
 		open = ""
 		status = ""
-		refresh()
+		if wasTagging || launcher.IsCommand(query) {
+			setQuery("")
+		} else {
+			refresh()
+		}
 		w.Canvas().Focus(input) // a button tap steals focus; take it back
 	}
 
@@ -276,7 +360,9 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 
 	// Enter asks two questions, in order: do you have a Folder? then do you
 	// have a Run? The row answers; the window never asks what kind it is.
-	activate = func() {
+	// Shift+Enter (inTerminal) asks a third first: do you have a Terminal?
+	// Rows without one, such as apps, just do what Enter does.
+	activate = func(inTerminal bool) {
 		item, ok := current()
 		if !ok {
 			return
@@ -289,7 +375,7 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 			}
 			app := tagging.Title
 			err := item.Run()
-			stopTagging()
+			stopTagging() // first: clearing the box clears the status line too
 			status = "Tags saved for " + app
 			if err != nil {
 				status = "Could not save: " + err.Error()
@@ -300,14 +386,17 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 		switch {
 		case item.Folder != "":
 			open = item.Folder
-			input.SetText("") // the query picked the group; inside it, start fresh
-			refresh()
+			setQuery("") // the query picked the group; inside it, start fresh
 		case item.Run != nil:
-			if err := item.Run(); err != nil {
+			run := item.Run
+			if inTerminal && item.Terminal != nil {
+				run = item.Terminal
+			}
+			if err := run(); err != nil {
 				// Stay open and say why. Started from an i3 binding, stderr
 				// goes nowhere anyone will look, so the window says it too.
 				log.Printf("apptray: %v", err)
-				status = "Could not launch: " + err.Error()
+				status = "Could not start: " + err.Error()
 				refresh()
 				return
 			}
@@ -315,7 +404,7 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 		}
 	}
 
-	// Ctrl+P: pin or unpin the selected app.
+	// The pin key: pin or unpin the selected app.
 	togglePin := func() {
 		item, ok := current()
 		if !ok || tagging != nil {
@@ -339,7 +428,7 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 		selectID(item.ID)
 	}
 
-	// Ctrl+T: the search box becomes a group picker for the selected app.
+	// The tag key: the search box becomes a group picker for the selected app.
 	startTagging := func() {
 		item, ok := current()
 		if !ok || tagging != nil {
@@ -351,27 +440,32 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 			return
 		}
 		tagging = &item
-		input.SetPlaceHolder("Group name...")
-		input.SetText("")
 		status = ""
-		refresh()
+		setQuery("")
 	}
 
-	// One key always goes backwards, and only closes the window when there is
-	// nothing left to back out of.
+	// Esc undoes, one step at a time, whatever you did since apptray opened,
+	// and closes it once there is nothing left to undo. So opened with
+	// -mode windows, one Esc closes it, as rofi's would; and Esc after
+	// tabbing to Windows comes back to Search rather than closing.
+	homeQuery := func() string {
+		if tab == startTab {
+			return startQuery
+		}
+		return ""
+	}
 	escape := func() {
 		switch {
 		case tagging != nil:
 			stopTagging()
-			refresh()
-		case query != "":
-			input.SetText("") // fires OnChanged, which refreshes
+		case query != homeQuery():
+			setQuery(homeQuery())
 		case open != "":
 			open = ""
 			refresh()
-		case tab != launcher.TabSearch:
-			tab = launcher.TabSearch
-			refresh()
+		case tab != startTab:
+			tab = startTab
+			setQuery(startQuery)
 		default:
 			w.Close()
 		}
@@ -382,11 +476,15 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 		case fyne.KeyEscape:
 			escape()
 		case fyne.KeyReturn, fyne.KeyEnter:
-			activate()
+			activate(shiftHeld())
 		case fyne.KeyDown:
 			move(1)
 		case fyne.KeyUp:
 			move(-1)
+		case fyne.KeyPageDown:
+			move(visibleRows - 1)
+		case fyne.KeyPageUp:
+			move(-(visibleRows - 1))
 		case fyne.KeyTab:
 			if shiftHeld() {
 				setTab(tab - 1)
@@ -410,17 +508,22 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 		return true
 	}
 	input.onShortcut = func(s *fynedesktop.CustomShortcut) bool {
+		// Your bindings first: if you bind pin to Ctrl+P, as it once was,
+		// Ctrl+P pins rather than moving up.
 		switch {
 		case pressed(s, cfg.Keys.Pin): // checked first: if both share a key, it pins
 			togglePin()
 		case pressed(s, cfg.Keys.Tag):
 			startTagging()
+		case s.Modifier == fyne.KeyModifierControl && (s.KeyName == fyne.KeyN || s.KeyName == fyne.KeyJ):
+			move(1) // as in rofi, fzf and Emacs
+		case s.Modifier == fyne.KeyModifierControl && (s.KeyName == fyne.KeyP || s.KeyName == fyne.KeyK):
+			move(-1)
 		default:
 			return false
 		}
 		return true
 	}
-	input.SetPlaceHolder("Search apps...")
 	input.OnChanged = func(s string) {
 		query = s
 		status = "" // a message is about what you just did; typing moves on
@@ -439,9 +542,10 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 	// Input on top, list fills the rest: this is the rofi layout. cfg.TabsAt
 	// only decides which edge the strip is glued to.
 	header := container.NewVBox(input, breadcrumb)
-	content := container.NewBorder(header, container.NewVBox(hint, strip), nil, nil, list)
+	body := container.NewStack(list, container.NewCenter(empty))
+	content := container.NewBorder(header, container.NewVBox(hint, strip), nil, nil, body)
 	if cfg.TabsAt == config.TabsTop {
-		content = container.NewBorder(container.NewVBox(strip, header), hint, nil, nil, list)
+		content = container.NewBorder(container.NewVBox(strip, header), hint, nil, nil, body)
 	}
 
 	w.SetContent(content)
@@ -454,8 +558,21 @@ func build(w fyne.Window, entries []desktop.Entry, cfg config.Config, st *store.
 		}
 	})
 
-	refresh()
-	return input
+	setQuery(startQuery)
+	return view{input: input, list: list, content: content}
+}
+
+// placeholder is the search box's hint while it is empty.
+func placeholder(tab launcher.Tab, open string) string {
+	switch {
+	case tab == launcher.TabWindows:
+		return "Find a window..."
+	case tab == launcher.TabBrowse && open != "":
+		return "Search " + open + "..."
+	case tab == launcher.TabBrowse:
+		return "Find a group..."
+	}
+	return "Search windows and apps, or type > to run a command"
 }
 
 // pressed reports whether the shortcut Fyne delivered is the one k names.
@@ -477,16 +594,23 @@ func pressed(s *fynedesktop.CustomShortcut, k config.Shortcut) bool {
 	return s.Modifier == want && string(s.KeyName) == k.Key
 }
 
-// title is the left-hand label: the row's title, starred when pinned.
-func title(item launcher.Item) string {
-	if item.Pinned {
-		return "★ " + item.Title
+// mark is what goes in a row's left-hand column, and its colour: a star for
+// a pinned app, an arrow for a window you would switch to, a chevron for a
+// command. Everything else leaves the column blank.
+func mark(item launcher.Item) (string, color.Color) {
+	switch {
+	case item.Pinned:
+		return "★", theme.Color(theme.ColorNamePrimary)
+	case item.Kind == launcher.KindWindow:
+		return "→", theme.Color(theme.ColorNamePlaceHolder)
+	case item.Kind == launcher.KindCommand:
+		return "›", theme.Color(theme.ColorNamePlaceHolder)
 	}
-	return item.Title
+	return "", color.Transparent
 }
 
-// subtitle is what the right-hand label shows: how many apps a category holds,
-// otherwise whatever the row carries (an app's groups, a power command).
+// subtitle is what the right-hand label shows: how many apps a group holds,
+// otherwise whatever the row carries (an app's groups, a window's workspace).
 func subtitle(item launcher.Item) string {
 	if item.Folder != "" {
 		return launcher.AppCount(item.Count)
@@ -494,8 +618,12 @@ func subtitle(item launcher.Item) string {
 	return item.Subtitle
 }
 
-// crumb is where you are: "Search", or "Categories / Work" inside a group.
-func crumb(tab launcher.Tab, open string) string {
+// crumb is where you are: "Search", "Run" once the query is a command, or
+// "Browse / Work" inside a group.
+func crumb(tab launcher.Tab, open, query string) string {
+	if tab == launcher.TabSearch && launcher.IsCommand(query) {
+		return "Run"
+	}
 	path := launcher.TabNames[tab]
 	if open != "" {
 		path += " / " + open

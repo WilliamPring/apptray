@@ -1,7 +1,9 @@
-# apptray — a tiny rofi-style app launcher in Go
+# apptray — a window switcher, app launcher and command runner for i3, in Go
 
 Goal: type a few letters, see matching installed apps, in a small window on Arch Linux.
-Steps 0–8 are done: search, launch on Enter or click, and the three mode tabs.
+Steps 0–10 are done: search, launch on Enter or click, the mode tabs, pins, tags, themes,
+running commands and usage-based ranking. Step 11 part 1 is done: window switching leads,
+Run is folded into Search behind `>`, and the window got a polish pass.
 
 ## How we work
 Each step has a small goal and a list of Go concepts it teaches.
@@ -31,6 +33,26 @@ The part we care about is the `[Desktop Entry]` section: `Name=`, `Exec=`, `Comm
 | 6 | Show it in a window, rofi-style (input on top, grouped list below) | a GUI toolkit (plan: Fyne), callbacks, goroutines basics |
 | 7 | Polish: arrow keys, Esc to quit, fuzzy match, launch on Enter | `os/exec`, key events, better matching |
 | 8 | Mode tabs: **Search · Categories · Power** | custom widgets, embedding, `map[string][]string`, XDG config, `flag` |
+| 9 | **Run** tab and a "Run: …" row in Search, run history, `Shift+Enter` in a terminal | `os/exec` + `Setsid`, `$PATH` scanning, `os.Stat` and file modes, methods on a struct (`launcher.Model`) |
+| 10 | Rank by usage (frecency), Flatpak/Snap apps via `XDG_DATA_DIRS`, close on focus loss | `time`, stable sorts with a secondary key, XDG base directories, Fyne lifecycle events |
+| 11 | **Windows first**: switch windows from Search and a Windows tab, ordered by recency; Run folded into Search (`>`); tabs Search · Windows · Browse; rofi keys; polish (see below) | `encoding/json` on a recursive tree, `*int64` for JSON null, i3 IPC through `i3-msg`, custom `fyne.Layout`s |
+
+### Step 11: windows first, and a daily-driver polish
+
+After a UX review, three parts:
+
+1. **Done.** Windows lead Search, most recently used first (from i3's per-container
+   `focus` arrays), so Enter on an empty search goes back to the last window; typing an
+   open app offers "switch" above "open". Run became `>` in Search (`-mode run` opens with
+   `>` typed). Tabs cut to Search · Windows · Browse; Power hidden until it is real.
+   `Ctrl+N/P`, `Ctrl+J/K`, Page Up/Down move; pin moved to `Ctrl+S`. Esc undoes back to
+   where apptray opened, then closes. Empty lists say why. A quiet tab strip without
+   counts (which were recomputed on every key), a mark column (★ → ›), no separators, and a
+   window sized to whole rows.
+2. App icons; real power actions behind a confirm step, reachable from Search; one rule for
+   groups (config groups add to the category, like tags).
+3. README: an AUR PKGBUILD, a folded theme gallery, PLAN/GUIDE moved into `docs/`, and a
+   real recording on i3 to go with the headless GIFs.
 
 ### Grouping design (step 4+)
 - Group by the **first** entry in `Categories=` mapped to a friendly name

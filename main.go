@@ -3,24 +3,27 @@ package main
 import (
 	"flag"
 	"log"
+	"os"
 	"strings"
 
 	"apptray/internal/config"
 	"apptray/internal/desktop"
 	"apptray/internal/launcher"
+	"apptray/internal/spawn"
 	"apptray/internal/store"
 	"apptray/internal/ui"
+	"apptray/internal/wm"
 )
 
 func main() {
-	mode := flag.String("mode", "search", "start in: search, categories or power")
+	mode := flag.String("mode", "search", "start in: search, windows, browse, or run (Search with > typed)")
 	themeName := flag.String("theme", "", "try a built-in theme, ignoring [theme] in the config: "+strings.Join(config.ThemeNames(), ", "))
 	flag.Parse()
 
 	// A typo'd -mode silently opening Search is worse than an error.
-	tab, ok := launcher.ParseTab(*mode)
+	tab, query, ok := launcher.ParseMode(*mode)
 	if !ok {
-		log.Fatalf("unknown -mode %q: want search, categories or power", *mode)
+		log.Fatalf("unknown -mode %q: want search, windows, browse or run", *mode)
 	}
 
 	// A missing config file is not an error: it means defaults.
@@ -52,5 +55,17 @@ func main() {
 		log.Fatal(err)
 	}
 
-	ui.Run(entries, cfg, st, tab)
+	// The programs on $PATH, for ">" commands: what dmenu_run offers.
+	programs := spawn.Programs(os.Getenv("PATH"))
+
+	// The open windows, for Search and the Windows tab. Asked now, before
+	// apptray's own window exists, so the window you came from is the one
+	// marked focused. Outside i3 or sway there is no one to ask, and there
+	// are simply no windows to switch to.
+	windows, err := wm.List()
+	if err != nil {
+		log.Printf("apptray: no window switching: %v", err)
+	}
+
+	ui.Run(launcher.Model{Entries: entries, Config: cfg, Store: st, Programs: programs, Windows: windows}, tab, query)
 }
