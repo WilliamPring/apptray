@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"log"
+	"strings"
 
 	"apptray/internal/config"
 	"apptray/internal/desktop"
@@ -13,6 +14,7 @@ import (
 
 func main() {
 	mode := flag.String("mode", "search", "start in: search, categories or power")
+	themeName := flag.String("theme", "", "try a built-in theme, ignoring [theme] in the config: "+strings.Join(config.ThemeNames(), ", "))
 	flag.Parse()
 
 	// A typo'd -mode silently opening Search is worse than an error.
@@ -25,6 +27,17 @@ func main() {
 	cfg, err := config.Load(config.DefaultPath())
 	if err != nil {
 		log.Fatal(err)
+	}
+	for _, w := range cfg.Warnings {
+		log.Print(w) // e.g. a key binding it could not read; defaults are used
+	}
+	// -theme is for trying themes out before writing one into the config.
+	if *themeName != "" {
+		th, ok := config.LookupTheme(*themeName)
+		if !ok {
+			log.Fatalf("unknown -theme %q: want one of %s", *themeName, strings.Join(config.ThemeNames(), ", "))
+		}
+		cfg.Theme = th
 	}
 
 	// Pins and tags made on screen. Like the config, a missing file means

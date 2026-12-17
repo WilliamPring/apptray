@@ -10,16 +10,23 @@ import (
 
 // Entry is the small part of a .desktop file we care about.
 type Entry struct {
-	ID        string
-	Name      string
-	Exec      string
-	Comment   string
-	Type      string // "Application", "Link" or "Directory"
-	NoDisplay bool   // true = app exists but must not appear in menus
-	Hidden    bool   // true = entry was "deleted" by the user/distro
+	ID      string
+	Name    string
+	Exec    string
+	Comment string
+	// GenericName says what kind of app it is: "Web Browser" for Firefox,
+	// "PipeWire Graph" for qpwgraph. Searched, so you can find an app by
+	// what it does when you don't remember what it's called.
+	GenericName string
+	Type        string // "Application", "Link" or "Directory"
+	NoDisplay   bool   // true = app exists but must not appear in menus
+	Hidden      bool   // true = entry was "deleted" by the user/distro
 
 	// Categories comes from "Categories=Network;WebBrowser;" in the file.
 	Categories []string
+	// Keywords comes from "Keywords=Audio;Patchbay;": extra search terms the
+	// app's authors chose. This is how rofi finds qpwgraph when you type "patch".
+	Keywords []string
 }
 
 // ShouldShow reports whether this entry belongs in a launcher.
@@ -75,6 +82,10 @@ func ParseFile(path string) (Entry, error) {
 			e.Exec = strings.TrimSpace(value)
 		case "Comment":
 			e.Comment = strings.TrimSpace(value)
+		case "GenericName":
+			e.GenericName = strings.TrimSpace(value)
+		case "Keywords":
+			e.Keywords = splitList(value)
 		case "Type":
 			e.Type = strings.TrimSpace(value)
 		case "NoDisplay":
@@ -82,16 +93,23 @@ func ParseFile(path string) (Entry, error) {
 		case "Hidden":
 			e.Hidden = strings.TrimSpace(value) == "true"
 		case "Categories":
-			// "A;B;" splits into ["A" "B" ""], so drop the empty piece.
-			for _, c := range strings.Split(value, ";") {
-				if c = strings.TrimSpace(c); c != "" {
-					e.Categories = append(e.Categories, c)
-				}
-			}
+			e.Categories = splitList(value)
 		}
 	}
 
 	// Scan() returns false on both "end of file" and "read error".
 	// scanner.Err() tells them apart (nil means a normal end).
 	return e, scanner.Err()
+}
+
+// splitList turns a desktop-file list such as "A;B;" into ["A" "B"]. The
+// trailing ";" the spec asks for would otherwise leave an empty last piece.
+func splitList(value string) []string {
+	var out []string
+	for _, v := range strings.Split(value, ";") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }

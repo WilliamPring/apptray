@@ -103,7 +103,7 @@ func Rows(entries []desktop.Entry, c config.Config, s *store.Store, tab Tab, ope
 		// Inside a category: entries arrive sorted by name from desktop.Scan,
 		// so filtering preserves that order.
 		for _, e := range entries {
-			if slices.Contains(groupsFor(e, c, s), open) && matches(e.Name, query) {
+			if slices.Contains(groupsFor(e, c, s), open) && search.MatchEntry(e, query) {
 				items = append(items, appItem(e, c, s))
 			}
 		}
