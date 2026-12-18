@@ -408,19 +408,25 @@ func TestAppRowsSayWhatAnAppIs(t *testing.T) {
 }
 
 func TestWindowRows(t *testing.T) {
-	m := Model{Store: store.Memory(), Windows: []wm.Window{
-		{ID: 1, Title: "~ - Alacritty", Class: "Alacritty", Workspace: "1"},
-		{ID: 2, Title: "Mozilla Firefox", Class: "firefox", Workspace: "web"},
-		{ID: 3, Title: "README.md - Code", Class: "Code", Workspace: "1", Focused: true},
-	}}
+	m := Model{Store: store.Memory(),
+		Entries: []desktop.Entry{
+			{ID: "firefox", Name: "Firefox", Exec: "firefox %u"},
+			{ID: "code-oss", Name: "Code", Exec: "/usr/bin/code %F"},
+		},
+		Windows: []wm.Window{
+			{ID: 1, Title: "~ - Alacritty", Class: "Alacritty", Workspace: "1"},
+			{ID: 2, Title: "Release notes - Mozilla Firefox", Class: "firefox", Workspace: "web", Urgent: true},
+			{ID: 4, Title: "Dota 2", Class: "steam_app_570", Workspace: "9"},
+			{ID: 3, Title: "README.md - apptray - Code", Class: "Code", Workspace: "1", Focused: true},
+		}}
 
 	tests := []struct {
 		query string
 		want  []string
 	}{
-		{"", []string{"~ - Alacritty", "Mozilla Firefox", "README.md - Code"}}, // wm.List's order
-		{"readme", []string{"README.md - Code"}},                               // by title
-		{"code", []string{"README.md - Code"}},                                 // by app
+		{"", []string{"Alacritty", "Firefox", "Dota 2", "Code"}}, // wm.List's order: urgent jumps nothing
+		{"readme", []string{"Code"}},                             // by title
+		{"fire", []string{"Firefox"}},                            // by app
 		{"zzz", nil},
 	}
 	for _, tt := range tests {
@@ -430,18 +436,37 @@ func TestWindowRows(t *testing.T) {
 		}
 	}
 
-	row := m.Rows(TabWindows, "", "fire")[0]
-	if row.Subtitle != "workspace web" || row.Run == nil || row.Kind != KindWindow {
-		t.Errorf("Firefox row = %+v, want the workspace as Subtitle, a Run, and KindWindow", row)
+	rows := m.Rows(TabWindows, "", "")
+	details := []string{rows[0].Detail, rows[1].Detail, rows[2].Detail, rows[3].Detail}
+	// The app's name is trimmed off the end of each title; a game's title
+	// is its name, so the row says what it is instead.
+	if want := []string{"~", "Release notes", "Steam game", "README.md - apptray"}; !reflect.DeepEqual(details, want) {
+		t.Errorf("details = %q, want %q", details, want)
 	}
-	// The title already says Firefox: the app is not repeated after it.
-	if row.Detail != "" {
-		t.Errorf("Firefox row Detail = %q, want none", row.Detail)
+	ff := rows[1]
+	if ff.Subtitle != "web" || ff.Run == nil || ff.Close == nil || ff.Kind != KindWindow || !ff.Urgent {
+		t.Errorf("Firefox row = %+v, want workspace web, Run, Close, KindWindow, Urgent", ff)
 	}
-	// Where the title does not say which app it is, the row does.
-	m.Windows = []wm.Window{{ID: 5, Title: "nvim notes.md", Class: "Alacritty", Workspace: "2"}}
-	if got := m.Rows(TabWindows, "", "")[0].Detail; got != "Alacritty" {
-		t.Errorf("nvim row Detail = %q, want Alacritty", got)
+	if !rows[2].Careful || rows[1].Careful {
+		t.Error("only the game should ask twice before closing")
+	}
+	if !rows[3].Current || rows[0].Current {
+		t.Error("only the focused window is Current")
+	}
+}
+
+func TestTrimTitle(t *testing.T) {
+	for _, tt := range []struct{ title, app, class, want string }{
+		{"Release notes - Mozilla Firefox", "Firefox", "firefox", "Release notes"},
+		{"README.md - apptray - Code", "Code", "Code", "README.md - apptray"},
+		{"YouTube — Brave", "Brave", "Brave-browser", "YouTube"},
+		{"nvim notes.md", "kitty", "kitty", "nvim notes.md"}, // nothing to trim
+		{"Steam", "Steam", "steam", ""},                      // only the app's name
+		{"a - b", "Code", "Code", "a - b"},                   // last part is not the app
+	} {
+		if got := trimTitle(tt.title, tt.app, tt.class); got != tt.want {
+			t.Errorf("trimTitle(%q) = %q, want %q", tt.title, got, tt.want)
+		}
 	}
 }
 
@@ -461,7 +486,7 @@ func TestSearchShowsAnOpenAppsWindows(t *testing.T) {
 
 	// "fire": both Firefox windows, most recent first, right above the app.
 	got := m.Rows(TabSearch, "", "fire")
-	want = []string{"Mozilla Firefox", "Docs - Mozilla Firefox", "Firefox", "Run: fire"}
+	want = []string{"Firefox", "Firefox", "Firefox", "Run: fire"} // two windows, then the app
 	if !reflect.DeepEqual(titles(got), want) || got[0].Kind != KindWindow {
 		t.Errorf("fire = %q, want %q", titles(got), want)
 	}

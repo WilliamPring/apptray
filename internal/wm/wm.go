@@ -20,6 +20,7 @@ type Window struct {
 	Class     string // the app: X11 WM_CLASS ("Code"), or a Wayland app_id under sway
 	Workspace string // "1", "web", or "scratchpad"
 	Focused   bool   // the window that had focus when apptray asked
+	Urgent    bool   // it wants your attention: a message, a finished download
 }
 
 // msgCommand is i3-msg, or swaymsg under sway: sway sets $SWAYSOCK, and its
@@ -60,6 +61,16 @@ func Focus(id int64) error {
 	return nil
 }
 
+// Close asks the window with i3 container id to close, as clicking its close
+// button would: the app may still ask to save first.
+func Close(id int64) error {
+	out, err := exec.Command(msgCommand(), fmt.Sprintf("[con_id=%d] kill", id)).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("closing window: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
 // node is the part of i3's layout tree we read. Everything is a node: the
 // root, outputs (monitors), workspaces, split containers and windows.
 type node struct {
@@ -67,6 +78,7 @@ type node struct {
 	Type       string `json:"type"` // "root", "output", "workspace", "con", "floating_con", "dockarea"
 	Name       string `json:"name"` // a window's title, a workspace's name
 	Focused    bool   `json:"focused"`
+	Urgent     bool   `json:"urgent"`
 	Window     *int64 `json:"window"` // the X11 window id; null for containers
 	AppID      string `json:"app_id"` // sway's Wayland windows have this instead
 	Properties struct {
@@ -114,7 +126,7 @@ func parseTree(data []byte) ([]Window, error) {
 				class = n.AppID
 			}
 			if n.Name != "apptray" {
-				windows = append(windows, Window{n.ID, n.Name, class, workspace, n.Focused})
+				windows = append(windows, Window{n.ID, n.Name, class, workspace, n.Focused, n.Urgent})
 			}
 			return
 		}

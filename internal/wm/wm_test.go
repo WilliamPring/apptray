@@ -31,7 +31,7 @@ const tree = `{
           ]}
         ]},
         {"id": 12, "type": "workspace", "name": "web", "nodes": [
-          {"id": 13, "type": "con", "name": "Mozilla Firefox", "window": 300,
+          {"id": 13, "type": "con", "name": "Mozilla Firefox", "window": 300, "urgent": true,
            "window_properties": {"class": "firefox"}}
         ]}
       ]}
@@ -55,11 +55,11 @@ func TestParseTree(t *testing.T) {
 		t.Fatalf("parseTree: %v", err)
 	}
 	want := []Window{
-		{8, "README.md - Code", "Code", "1", true},
-		{9, "~ - Alacritty", "Alacritty", "1", false},
+		{8, "README.md - Code", "Code", "1", true, false},
+		{9, "~ - Alacritty", "Alacritty", "1", false, false},
 		// apptray's own window and i3bar are left out.
-		{13, "Mozilla Firefox", "firefox", "web", false},
-		{18, "Spotify", "Spotify", "scratchpad", false},
+		{13, "Mozilla Firefox", "firefox", "web", false, true},
+		{18, "Spotify", "Spotify", "scratchpad", false, false},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("parseTree =\n%+v\nwant\n%+v", got, want)
@@ -80,7 +80,7 @@ func TestParseTreeSway(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseTree: %v", err)
 	}
-	if want := []Window{{3, "foot", "foot", "2", false}}; !reflect.DeepEqual(got, want) {
+	if want := []Window{{3, "foot", "foot", "2", false, false}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("parseTree = %+v, want %+v", got, want)
 	}
 }
