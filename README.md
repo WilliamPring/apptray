@@ -6,10 +6,10 @@ you wanted is opening.
 
 ![apptray demo: switching to an open window, fuzzy search, finding an app by keyword, running a command, pinning an app and tagging it into a group](docs/demo.gif)
 
-- **Switch windows**: your open windows lead the list, most recent first, so `Enter` on its
-  own takes you back to the last one, like Alt-Tab
 - **Fuzzy search**: `fire` finds Firefox, and if Firefox is already open it offers to switch
   to it before opening another
+- **Switch windows**: a Windows tab lists every open window, most recent first, so `Enter`
+  on its own takes you back to the last one, like Alt-Tab
 - **Search by what an app does**, like rofi: `patch` finds qpwgraph, `browser` finds Firefox
 - **Run anything**: start with `>` to run a command, like dmenu_run; `Shift+Enter` runs it
   in a terminal
@@ -52,18 +52,38 @@ bindsym $mod+Shift+d exec --no-startup-id ~/.local/bin/apptray -mode run
 - Window switching works under i3 and sway. Elsewhere apptray is an app launcher and
   command runner, and the Windows tab says why it is empty.
 
+### Games and fullscreen windows
+
+Getting out of a fullscreen game to glance at a browser is where i3 fights you. Three things
+help, all in your i3 config:
+
+```
+# games on a workspace of their own: switching away is just changing workspace,
+# and the game stays fullscreen where it is (Proton/Steam games are steam_app_<id>)
+assign [class="^steam_app_"] 9
+
+# show apptray over a fullscreen window: by default i3 hides new popups behind it
+popup_during_fullscreen leave_fullscreen
+```
+
+- With the game on workspace 9, `apptray -mode windows` or typing `brave` in Search takes
+  you to Brave's workspace, and `$mod+9` brings you back.
+- If no i3 key works at all while you play, the game has grabbed the keyboard, and nothing
+  reaches i3, apptray included. Run it in borderless or windowed-fullscreen mode, or
+  under gamescope.
+
 ## Switching windows
 
-![switching windows: the open windows lead the list; typing "fire" offers the open Firefox window above opening Firefox again; the Windows tab finds a window by its title](docs/windows.gif)
+![switching windows: typing "fire" offers the open Firefox window above opening Firefox again; the Windows tab lists every window and finds one by its title](docs/windows.gif)
 
-Open apptray and your windows are at the top, marked `→`, the one you used most recently
-first. The window you are in comes last, so **`Enter` straight away goes back to the
-previous window**.
+**In Search**, type an app that is already open and its windows, marked `→`, sit right
+above it: `Enter` takes you to the Firefox you already have, `↓` `Enter` opens another. An
+empty Search is just your apps.
 
-Type, and windows stay on top when their app matches (`fire` for Firefox) or their title
-contains what you typed. That way `Enter` takes you to the Firefox you already have open;
-`↓` `Enter` opens a new one. The **Windows** tab lists windows only, matched fuzzily on title
-and app, for when you have many.
+**The Windows tab** (`Tab`, or `apptray -mode windows`) lists every open window, the one you
+used most recently first, matched on title and app as you type. The window you are in comes
+last, so **`Enter` straight away goes back to the previous window**, like Alt-Tab. Bind it to
+`$mod+Tab` and it is a window switcher.
 
 apptray asks i3 for its windows (`i3-msg -t get_tree`, or `swaymsg` under sway) each time it
 opens, so there is nothing to run in the background.
@@ -122,19 +142,18 @@ Pins, tags, the last 50 commands and when you last opened each app are saved as 
 | `Tab` / `Shift+Tab` | next / previous tab (`←` `→` too, when the search box is empty) |
 | `Ctrl+S` | pin or unpin the selected app ([rebindable](#settings-file)) |
 | `Ctrl+T` | tag the selected app into a group ([rebindable](#settings-file)) |
-| `Esc` | undo one step (clear the search, leave the group, go back to the tab apptray opened on), then close |
-
-`Esc` closes in one press when there is nothing to undo, so `apptray -mode windows` behaves
-like a rofi window switcher.
+| `Ctrl+U` | clear the search box |
+| `Backspace` | in an empty search box, leave the group you're in |
+| `Esc` | close, in one press, as in rofi; while tagging, stop tagging |
 
 ## Coming from rofi or dmenu
 
 | You used | In apptray |
 |---|---|
 | `rofi -show drun` | `apptray` |
-| `rofi -show window` | `apptray -mode windows`, or just `apptray`: windows come first |
+| `rofi -show window` | `apptray -mode windows` |
 | `rofi -show run`, `dmenu_run` | `apptray -mode run`, or type `>` |
-| `rofi -show combi` | `apptray`: windows, apps and commands in one list |
+| `rofi -show combi` | `apptray`: apps, their open windows and commands in one list |
 | `-kb-row-down Control+n` | built in: `Ctrl+N`/`Ctrl+P` and `Ctrl+J`/`Ctrl+K` |
 | a `.rasi` theme | `[theme] name = nord`, or your own five colours |
 

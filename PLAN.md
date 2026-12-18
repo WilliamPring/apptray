@@ -41,12 +41,13 @@ The part we care about is the `[Desktop Entry]` section: `Name=`, `Exec=`, `Comm
 
 After a UX review, three parts:
 
-1. **Done.** Windows lead Search, most recently used first (from i3's per-container
-   `focus` arrays), so Enter on an empty search goes back to the last window; typing an
-   open app offers "switch" above "open". Run became `>` in Search (`-mode run` opens with
+1. **Done.** The Windows tab lists windows most recently used first (from i3's
+   per-container `focus` arrays), so Enter on it goes back to the last window. Search
+   stays apps first: typing an open app puts its windows right above it ("switch" before
+   "open"), matched by window class (`Entry.OwnsWindow`, `StartupWMClass`). Run became `>` in Search (`-mode run` opens with
    `>` typed). Tabs cut to Search · Windows · Browse; Power hidden until it is real.
-   `Ctrl+N/P`, `Ctrl+J/K`, Page Up/Down move; pin moved to `Ctrl+S`. Esc undoes back to
-   where apptray opened, then closes. Empty lists say why. A quiet tab strip without
+   `Ctrl+N/P`, `Ctrl+J/K`, Page Up/Down move; pin moved to `Ctrl+S`. Esc closes in one press,
+   as in rofi (`Ctrl+U` clears, Backspace leaves a group). Empty lists say why. A quiet tab strip without
    counts (which were recomputed on every key), a mark column (★ → ›), no separators, and a
    window sized to whole rows.
 2. App icons; real power actions behind a confirm step, reachable from Search; one rule for

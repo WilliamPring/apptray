@@ -445,33 +445,29 @@ func TestWindowRows(t *testing.T) {
 	}
 }
 
-func TestSearchPutsWindowsFirst(t *testing.T) {
+func TestSearchShowsAnOpenAppsWindows(t *testing.T) {
 	entries, cfg := fixture()
 	m := Model{Entries: entries, Config: cfg, Store: store.Memory(), Windows: []wm.Window{
 		{ID: 2, Title: "Mozilla Firefox", Class: "firefox", Workspace: "web"},
-		{ID: 4, Title: "Inbox - Thunderbird", Class: "thunderbird", Workspace: "mail"},
+		{ID: 3, Title: "Docs - Mozilla Firefox", Class: "firefox", Workspace: "2"},
+		{ID: 4, Title: "Dota 2", Class: "steam_app_570", Workspace: "9"}, // no app of its own
 	}}
 
-	// No query: every window, most recent first, then the apps.
-	want := []string{"Mozilla Firefox", "Inbox - Thunderbird", "Code", "Firefox", "GIMP", "Mystery", "Slack"}
+	// No query: your apps, as ever. Windows are the Windows tab's business.
+	want := []string{"Code", "Firefox", "GIMP", "Mystery", "Slack"}
 	if got := titles(m.Rows(TabSearch, "", "")); !reflect.DeepEqual(got, want) {
 		t.Errorf("no query = %q, want %q", got, want)
 	}
 
-	// "fire": switch to the open Firefox, above opening a new one.
+	// "fire": both Firefox windows, most recent first, right above the app.
 	got := m.Rows(TabSearch, "", "fire")
-	if titles(got)[0] != "Mozilla Firefox" || got[0].Kind != KindWindow || titles(got)[1] != "Firefox" {
-		t.Errorf("fire = %q, want the window, then the app", titles(got))
+	want = []string{"Mozilla Firefox", "Docs - Mozilla Firefox", "Firefox", "Run: fire"}
+	if !reflect.DeepEqual(titles(got), want) || got[0].Kind != KindWindow {
+		t.Errorf("fire = %q, want %q", titles(got), want)
 	}
 
-	// A title only matches as typed, not fuzzily: "ix" is not in
-	// "Inbox - Thunderbird" as typed, though its letters are, in order.
-	for _, item := range m.Rows(TabSearch, "", "ix") {
-		if item.Kind == KindWindow && item.Title == "Inbox - Thunderbird" {
-			t.Errorf(`"ix" matched Thunderbird's title fuzzily`)
-		}
-	}
-	if got := titles(m.Rows(TabSearch, "", "inbox")); got[0] != "Inbox - Thunderbird" {
-		t.Errorf("inbox = %q, want Thunderbird's window first", got)
+	// A window shows up only beside its app: its title is not searched here.
+	if got := titles(m.Rows(TabSearch, "", "dota")); !reflect.DeepEqual(got, []string{"Run: dota"}) {
+		t.Errorf("dota = %q, want only the run row", got)
 	}
 }

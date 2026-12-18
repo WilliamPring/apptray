@@ -42,16 +42,6 @@ func (m Model) windowRows(query string) []Item {
 	return items
 }
 
-// windowMatches is how Search, which lists apps too, picks windows: stricter
-// than the Windows tab. Titles are long ("Inbox - Mozilla Thunderbird"), and
-// a fuzzy match on one hits almost any query, burying the apps under windows.
-// So a window matches by its app, fuzzily, or by its title only where the
-// query appears in it as typed.
-func windowMatches(w wm.Window, query string) bool {
-	q := strings.ToLower(strings.TrimSpace(query))
-	return q == "" || search.Match(w.Class, q) || strings.Contains(strings.ToLower(w.Title), q)
-}
-
 // windowItem renders a window as a row: its title, then its app, lighter,
 // unless the title already names it ("Release notes - Mozilla Firefox").
 func windowItem(w wm.Window) Item {
