@@ -45,12 +45,16 @@ func TestDocs(t *testing.T) {
 	defer test.NewApp() // leave a fresh app behind for any later test
 	a.Settings().SetTheme(newTheme(config.Theme{Mode: config.ModeDark}))
 
-	record(t, a, filepath.Join(dir, "windows.gif"), windowsScript)
-	record(t, a, filepath.Join(dir, "search.gif"), searchScript)
-	record(t, a, filepath.Join(dir, "pins-tags.gif"), pinsTagsScript)
-	record(t, a, filepath.Join(dir, "demo.gif"), func(s *session) {
-		windowsScript(s)
+	record(t, a, filepath.Join(dir, "windows.gif"), launcher.TabWindows, windowsScript)
+	record(t, a, filepath.Join(dir, "search.gif"), launcher.TabSearch, searchScript)
+	record(t, a, filepath.Join(dir, "pins-tags.gif"), launcher.TabSearch, pinsTagsScript)
+	record(t, a, filepath.Join(dir, "demo.gif"), launcher.TabSearch, func(s *session) {
 		searchScript(s)
+		s.typing("fire", 150) // Firefox is open: switch to it, or open another
+		s.clear(30)
+		s.key(fyne.KeyTab, 170) // the Windows tab
+		s.key(fyne.KeyTab, 20)
+		s.key(fyne.KeyTab, 60) // round to Search
 		pinsTagsScript(s)
 	})
 
@@ -102,10 +106,10 @@ func (s *session) typing(text string, cs int) {
 
 // record plays script in a fresh window and writes what it showed to out.
 // A store in memory: recording must not touch your real pins.
-func record(t *testing.T, a fyne.App, out string, script func(*session)) {
+func record(t *testing.T, a fyne.App, out string, tab launcher.Tab, script func(*session)) {
 	w := a.NewWindow("apptray")
 	defer w.Close()
-	v := build(w, demoModel(store.Memory()), launcher.TabSearch, "")
+	v := build(w, demoModel(store.Memory()), tab, "")
 	w.Resize(fyne.NewSize(600, v.heightFor(8)))
 	s := &session{w: w, input: v.input}
 	script(s)
@@ -118,17 +122,17 @@ func record(t *testing.T, a fyne.App, out string, script func(*session)) {
 	t.Logf("wrote %s (%d frames)", out, len(s.rec.frames))
 }
 
-// windowsScript: typing an app that is already open offers to switch to it
-// before opening another; the Windows tab lists every window.
+// windowsScript: apptray opened as a window switcher (-mode windows). The
+// app first, the title after it; a window that needs you is badged; Tab
+// walks the list as Alt-Tab does; typing filters by app or title.
 func windowsScript(s *session) {
-	s.hold(130)             // your apps, as ever
-	s.typing("fire", 160)   // Firefox is open: switch to it, or open another
-	s.clear(40)             //
-	s.key(fyne.KeyTab, 140) // the Windows tab: every window, most recent first
-	s.typing("notes", 150)  // matches titles too
+	s.hold(200)            // most recent first; the one you are in, last
+	s.key(fyne.KeyTab, 50) // Tab moves down
+	s.key(fyne.KeyTab, 90)
+	s.typing("notes", 150) // by title
 	s.clear(30)
-	s.key(fyne.KeyTab, 20)
-	s.key(fyne.KeyTab, 60) // round to Search
+	s.typing("dota", 150) // a Steam game shows by its name
+	s.clear(80)
 }
 
 // searchScript: fuzzy search, keywords, and > for commands.
@@ -189,10 +193,13 @@ func demoModel(st *store.Store) launcher.Model {
 		Programs: []string{"btop", "git", "htop", "nvim", "ssh", "top", "vim"},
 		// Most recent first, the one you came from last, as wm.List gives them.
 		Windows: []wm.Window{
-			{ID: 1, Title: "README.md - apptray - Code", Class: "Code", Workspace: "1"},
-			{ID: 2, Title: "Release notes - Mozilla Firefox", Class: "firefox", Workspace: "web"},
-			{ID: 3, Title: "nvim notes.md", Class: "Alacritty", Workspace: "2"},
-			{ID: 4, Title: "~/repos/apptray - Alacritty", Class: "Alacritty", Workspace: "1", Focused: true},
+			{ID: 1, Title: "Release notes - Mozilla Firefox", Class: "firefox", Workspace: "3"},
+			{ID: 2, Title: "nvim notes.md", Class: "Alacritty", Workspace: "2"},
+			{ID: 3, Title: "Friends List", Class: "steam", Workspace: "8", Urgent: true},
+			{ID: 4, Title: "README.md - apptray - Code", Class: "Code", Workspace: "1"},
+			{ID: 5, Title: "Dota 2", Class: "steam_app_570", Workspace: "9"},
+			{ID: 6, Title: "Lo-fi beats to code to - Brave", Class: "Brave-browser", Workspace: "3"},
+			{ID: 7, Title: "~/repos/apptray - Alacritty", Class: "Alacritty", Workspace: "1", Focused: true},
 		},
 	}
 }
@@ -202,6 +209,7 @@ func demoModel(st *store.Store) launcher.Model {
 func demoApps() []desktop.Entry {
 	apps := []desktop.Entry{
 		{ID: "alacritty", Name: "Alacritty", Categories: []string{"System", "TerminalEmulator"}},
+		{ID: "brave-browser", Name: "Brave", Categories: []string{"Network", "WebBrowser"}},
 		{ID: "chromium", Name: "Chromium", Categories: []string{"Network", "WebBrowser"}},
 		{ID: "code", Name: "Code", Categories: []string{"TextEditor", "Development"}},
 		{ID: "firefox", Name: "Firefox", Categories: []string{"Network", "WebBrowser"}},

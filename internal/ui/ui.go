@@ -4,17 +4,22 @@ import (
 	"fmt"
 	"image/color"
 	"log"
+	"slices"
+	"strconv"
+	"strings"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	fynedesktop "fyne.io/fyne/v2/driver/desktop" // renamed: apptray has its own desktop package
+	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
 	"apptray/internal/config"
 	"apptray/internal/launcher"
+	"apptray/internal/wm"
 )
 
 // searchEntry is a text entry that hands the navigation keys back to the
@@ -68,7 +73,8 @@ func shiftHeld() bool {
 	return ok && d.CurrentKeyModifiers()&fyne.KeyModifierShift != 0
 }
 
-// row is one line of the list: a mark, the title, and a subtitle on the right.
+// row is one line of the list: a number (Windows tab), a mark, the title,
+// and on the right a subtitle or badges.
 //
 // It handles its own taps so that a click activates the row, the way Enter
 // does. Leaving clicks to the List does not work for two reasons: List.Select
@@ -76,43 +82,132 @@ func shiftHeld() bool {
 // and a click on a list item moves keyboard focus off the search box.
 type row struct {
 	widget.BaseWidget
-	mark     *canvas.Text     // ★ pinned, → window, › command; blank for the rest
-	title    *widget.RichText // rich: the name, then the generic name lighter
-	subtitle *widget.RichText // rich, so it can be lighter than the title
-	box      *fyne.Container
-	onTap    func()
+	num     *canvas.Text      // 1-9 on the Windows tab: Ctrl+N picks the row
+	mark    *canvas.Text      // ★ pinned, › command; blank for the rest
+	tile    *canvas.Rectangle // a window's app: a coloured square, until icons
+	initial *canvas.Text
+	title   *widget.RichText // rich: the name, then the detail lighter
+	right   *fyne.Container  // the subtitle, or a window's badges
+	box     *fyne.Container
+	onTap   func()
 }
 
 func newRow() *row {
-	r := &row{mark: canvas.NewText("", color.Black), title: widget.NewRichText(), subtitle: widget.NewRichText()}
+	r := &row{
+		num:     canvas.NewText("", color.Black),
+		mark:    canvas.NewText("", color.Black),
+		tile:    canvas.NewRectangle(color.Transparent),
+		initial: canvas.NewText("", color.White),
+		title:   widget.NewRichText(),
+		right:   container.NewHBox(),
+	}
+	r.num.TextSize = theme.TextSize() * 0.8
+	r.num.TextStyle = fyne.TextStyle{Monospace: true}
+	r.num.Alignment = fyne.TextAlignTrailing
 	r.mark.Alignment = fyne.TextAlignCenter
-	r.title.Truncation = fyne.TextTruncateEllipsis // a long name gives way, not the subtitle
-	// The mark sits in a column of its own, the same width on every row, so
-	// titles line up whether or not they carry one.
-	markColumn := container.New(fixedWidth(2*theme.TextSize()), r.mark)
-	// Border: the subtitle keeps its natural width on the right edge and the
-	// title gets whatever is left.
-	r.box = container.NewBorder(nil, nil, markColumn, r.subtitle, r.title)
+	r.tile.CornerRadius = 5
+	r.initial.Alignment = fyne.TextAlignCenter
+	r.initial.TextStyle = fyne.TextStyle{Bold: true}
+	r.initial.TextSize = theme.TextSize() * 0.85
+	r.title.Truncation = fyne.TextTruncateEllipsis // a long name gives way, not the badges
+	tileSize := theme.TextSize() * 1.7
+	// The mark and the tile share one column, the same width on every row,
+	// so titles line up whether or not they carry one.
+	markColumn := container.New(fixedWidth(2*theme.TextSize()),
+		r.mark,
+		container.NewCenter(container.NewGridWrap(fyne.NewSize(tileSize, tileSize), container.NewStack(r.tile, container.NewCenter(r.initial)))))
+	left := container.NewHBox(container.New(fixedWidth(theme.TextSize()), r.num), markColumn)
+	r.box = container.NewBorder(nil, nil, left, r.right, r.title)
 	r.ExtendBaseWidget(r)
 	return r
 }
 
-// set fills the row in. A container lays itself out from its children's sizes
-// when it is laid out, not when a label's text changes, so it is refreshed
-// here; without that, a recycled row keeps the layout of its previous, or
-// empty, text and the subtitle is cut off at the edge.
-func (r *row) set(item launcher.Item) {
+// set fills the row in; number is "" or "1"-"9". A container lays itself out
+// from its children's sizes when it is laid out, not when a label's text
+// changes, so it is refreshed here; without that, a recycled row keeps the
+// layout of its previous text and the right-hand side is cut off.
+func (r *row) set(item launcher.Item, number string) {
+	muted := theme.Color(theme.ColorNamePlaceHolder)
+	r.num.Text, r.num.Color = number, muted
+	r.num.Refresh()
+
 	r.mark.Text, r.mark.Color = mark(item)
 	r.mark.Refresh()
-	r.title.Segments = []widget.RichTextSegment{&widget.TextSegment{Text: item.Title, Style: widget.RichTextStyleInline}}
+	r.tile.FillColor, r.initial.Text = color.Transparent, ""
+	if item.Kind == launcher.KindWindow {
+		r.tile.FillColor, r.initial.Text = tileColor(item.Title), initial(item.Title)
+	}
+	r.tile.Refresh()
+	r.initial.Refresh()
+
+	style := widget.RichTextStyleInline
+	if item.Kind == launcher.KindWindow {
+		style = widget.RichTextStyleStrong // the app is what you look for; the title second
+	}
+	r.title.Segments = []widget.RichTextSegment{&widget.TextSegment{Text: item.Title, Style: style}}
 	if item.Detail != "" {
 		r.title.Segments = append(r.title.Segments, &widget.TextSegment{Text: "  " + item.Detail, Style: dimStyle})
 	}
 	r.title.Refresh()
-	// Lighter than the title: the name is what you scan for.
-	r.subtitle.Segments = []widget.RichTextSegment{&widget.TextSegment{Text: subtitle(item), Style: dimStyle}}
-	r.subtitle.Refresh()
+
+	r.right.Objects = nil
+	if item.Kind == launcher.KindWindow {
+		if item.Urgent {
+			accent := theme.Color(theme.ColorNamePrimary)
+			r.right.Add(badge("needs you", accent, contrast(accent), true))
+		}
+		if item.Current {
+			t := canvas.NewText("current", muted)
+			t.TextStyle = fyne.TextStyle{Italic: true}
+			t.TextSize = theme.TextSize() * 0.85
+			r.right.Add(container.NewCenter(t))
+		}
+		r.right.Add(badge(item.Subtitle, theme.Color(theme.ColorNameInputBackground), muted, false))
+	} else {
+		sub := widget.NewRichText(&widget.TextSegment{Text: subtitle(item), Style: dimStyle})
+		r.right.Add(sub)
+	}
+	r.right.Refresh()
 	r.box.Refresh()
+}
+
+// badge is a small rounded label: a window's workspace, or "needs you".
+func badge(text string, bg, fg color.Color, bold bool) fyne.CanvasObject {
+	t := canvas.NewText(text, fg)
+	t.TextSize = theme.TextSize() * 0.8
+	t.TextStyle = fyne.TextStyle{Bold: bold, Monospace: !bold}
+	t.Alignment = fyne.TextAlignCenter
+	rect := canvas.NewRectangle(bg)
+	rect.CornerRadius = 4
+	if bold {
+		rect.CornerRadius = 9
+	}
+	pad := theme.Padding()
+	inner := container.New(layout.NewCustomPaddedLayout(pad/2, pad/2, pad*1.5, pad*1.5), t)
+	return container.NewCenter(container.NewStack(rect, inner))
+}
+
+// tileColor picks a window's tile colour from its app's name, so one app keeps
+// one colour. Deep enough that the white initial on it stays readable.
+func tileColor(app string) color.Color {
+	palette := []color.NRGBA{
+		{0x1b, 0x5f, 0x8c, 0xff}, {0xc2, 0x41, 0x0c, 0xff}, {0xa1, 0x62, 0x07, 0xff},
+		{0x1d, 0x6f, 0xb8, 0xff}, {0x9f, 0x12, 0x39, 0xff}, {0x15, 0x80, 0x3d, 0xff},
+		{0x7c, 0x3a, 0xed, 0xff}, {0x0e, 0x74, 0x90, 0xff},
+	}
+	var h uint32
+	for _, c := range strings.ToLower(app) {
+		h = h*31 + uint32(c)
+	}
+	return palette[h%uint32(len(palette))]
+}
+
+// initial is the first letter of name, upper case.
+func initial(name string) string {
+	for _, c := range name {
+		return strings.ToUpper(string(c))
+	}
+	return ""
 }
 
 func (r *row) CreateRenderer() fyne.WidgetRenderer {
@@ -196,6 +291,7 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 	var rows []launcher.Item
 	selected := 0
 	var tagging *launcher.Item // the app being tagged; nil when not tagging
+	confirm := -1              // a careful window's row, after one Shift+Delete
 	status := ""               // a one-off message: "Pinned Firefox", an error
 	if n := len(cfg.Warnings); n > 0 {
 		// Load printed the details to stderr, which nobody sees when i3
@@ -225,7 +321,11 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 		func() fyne.CanvasObject { return newRow() },
 		func(i widget.ListItemID, o fyne.CanvasObject) {
 			r := o.(*row)
-			r.set(rows[i])
+			number := ""
+			if tab == launcher.TabWindows && tagging == nil && i < 9 {
+				number = strconv.Itoa(i + 1)
+			}
+			r.set(rows[i], number)
 			// Rows are recycled as the list scrolls, so the tap handler is
 			// rebound to this index every time the row is filled in.
 			r.onTap = func() {
@@ -254,6 +354,7 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 		list.Refresh()
 
 		selected = 0
+		confirm = -1
 		if len(rows) > 0 {
 			list.Select(0) // also scrolls the row into view
 			empty.Hide()
@@ -280,7 +381,18 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 		case tab == launcher.TabSearch && launcher.IsCommand(query):
 			setHint("Enter run · Shift+Enter in a terminal · Esc close")
 		case tab == launcher.TabWindows:
-			setHint("Enter switch to it · Tab next tab · Esc close")
+			next := "Down next"
+			if startTab == launcher.TabWindows {
+				next = "Tab next"
+			}
+			urgent := ""
+			for _, win := range m.Windows { // all of them: Ctrl+G works whatever the filter shows
+				if win.Urgent {
+					urgent = " · Ctrl+G needs you"
+					break
+				}
+			}
+			setHint("Enter switch · " + next + urgent + " · Ctrl+1–9 jump · Shift+Del close · Esc close")
 		default:
 			setHint(fmt.Sprintf("Enter open · %s pin · %s tag · > run a command · Tab next tab", cfg.Keys.Pin, cfg.Keys.Tag))
 		}
@@ -361,7 +473,16 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 		}
 		i := min(max(selected+delta, 0), len(rows)-1)
 		selected = i
+		confirm = -1
 		list.Select(i)
+	}
+
+	// refreshKeep refreshes but keeps the selection where it was, or as near
+	// as the list now allows: for a status message, or after closing a row.
+	refreshKeep := func() {
+		keep := selected
+		refresh()
+		move(keep)
 	}
 
 	// Enter asks two questions, in order: do you have a Folder? then do you
@@ -434,6 +555,51 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 		selectID(item.ID)
 	}
 
+	// Shift+Delete: close the selected window. A careful one (a game, where
+	// closing loses progress) takes a second press.
+	closeWindow := func() {
+		item, ok := current()
+		if !ok || tagging != nil {
+			return
+		}
+		if item.Close == nil {
+			status = "Only windows can be closed"
+			refreshKeep()
+			return
+		}
+		if item.Careful && confirm != selected {
+			status = "Shift+Delete again to close " + item.Title + ": unsaved progress is lost"
+			refreshKeep()
+			confirm = selected
+			return
+		}
+		if err := item.Close(); err != nil {
+			status = "Could not close: " + err.Error()
+			refreshKeep()
+			return
+		}
+		m.Windows = slices.DeleteFunc(slices.Clone(m.Windows), func(w wm.Window) bool { return w.ID == item.Window })
+		status = "Closed " + item.Title
+		refreshKeep()
+	}
+
+	// Ctrl+G: switch to the window that wants your attention.
+	urgent := func() {
+		for _, r := range m.Rows(launcher.TabWindows, "", "") {
+			if r.Urgent {
+				if err := r.Run(); err != nil {
+					status = "Could not switch: " + err.Error()
+					refresh()
+					return
+				}
+				w.Close()
+				return
+			}
+		}
+		status = "Nothing needs you right now"
+		refreshKeep()
+	}
+
 	// The tag key: the search box becomes a group picker for the selected app.
 	startTagging := func() {
 		item, ok := current()
@@ -486,7 +652,22 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 			move(visibleRows - 1)
 		case fyne.KeyPageUp:
 			move(-(visibleRows - 1))
+		case fyne.KeyDelete:
+			if !shiftHeld() {
+				return false // Delete edits the search text
+			}
+			closeWindow()
 		case fyne.KeyTab:
+			// Opened as a window switcher ($mod+Tab), Tab moves down the
+			// list, as Alt-Tab does; elsewhere it moves between tabs.
+			if startTab == launcher.TabWindows && tab == launcher.TabWindows {
+				if shiftHeld() {
+					move(-1)
+				} else {
+					move(1)
+				}
+				return true
+			}
 			if shiftHeld() {
 				setTab(tab - 1)
 			} else {
@@ -522,6 +703,17 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 			move(-1)
 		case s.Modifier == fyne.KeyModifierControl && s.KeyName == fyne.KeyU:
 			setQuery("") // clear the search box, as in a shell
+		// Ctrl, not Alt: many i3 setups make Alt the $mod key, and i3 takes
+		// $mod+1-9 (workspaces) before apptray would ever see them.
+		case s.Modifier == fyne.KeyModifierControl && s.KeyName == fyne.KeyG:
+			urgent() // "go to what needs you"
+		case s.Modifier == fyne.KeyModifierControl && tab == launcher.TabWindows && s.KeyName >= fyne.Key1 && s.KeyName <= fyne.Key9:
+			// Ctrl+N: the row numbered N.
+			if n := int(s.KeyName[0] - '1'); n < len(rows) {
+				selected = n
+				list.Select(n)
+				activate(false)
+			}
 		default:
 			return false
 		}
@@ -598,14 +790,12 @@ func pressed(s *fynedesktop.CustomShortcut, k config.Shortcut) bool {
 }
 
 // mark is what goes in a row's left-hand column, and its colour: a star for
-// a pinned app, an arrow for a window you would switch to, a chevron for a
-// command. Everything else leaves the column blank.
+// a pinned app, a chevron for a command. A window has its tile there instead;
+// everything else leaves the column blank.
 func mark(item launcher.Item) (string, color.Color) {
 	switch {
 	case item.Pinned:
 		return "★", theme.Color(theme.ColorNamePrimary)
-	case item.Kind == launcher.KindWindow:
-		return "→", theme.Color(theme.ColorNamePlaceHolder)
 	case item.Kind == launcher.KindCommand:
 		return "›", theme.Color(theme.ColorNamePlaceHolder)
 	}

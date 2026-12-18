@@ -50,6 +50,10 @@ After a UX review, three parts:
    as in rofi (`Ctrl+U` clears, Backspace leaves a group). Empty lists say why. A quiet tab strip without
    counts (which were recomputed on every key), a mark column (★ → ›), no separators, and a
    window sized to whole rows.
+   Then the switcher itself, from a playable mock: app-first rows (real app name, title
+   trimmed, Steam games by name), letter tiles until icons, "needs you" (i3's `urgent`) with
+   `Ctrl+G`, "current", workspace badges, Tab walks the list under `-mode windows`,
+   `Ctrl+1–9`, `Shift+Delete` closes (twice for a game). Ctrl not Alt: i3 often has Alt as $mod.
 2. App icons; real power actions behind a confirm step, reachable from Search; one rule for
    groups (config groups add to the category, like tags).
 3. README: an AUR PKGBUILD, a folded theme gallery, PLAN/GUIDE moved into `docs/`, and a

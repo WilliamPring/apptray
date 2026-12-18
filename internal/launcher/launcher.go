@@ -48,6 +48,13 @@ type Item struct {
 	// (a category, a power action) simply cannot be pinned or tagged.
 	ID     string
 	Pinned bool
+
+	// Windows only.
+	Window  int64        // the window's id, so the UI can drop a row it closed
+	Current bool         // the window you were in when apptray opened
+	Urgent  bool         // it wants your attention
+	Close   func() error // closes the window
+	Careful bool         // closing loses work (a game): ask twice
 }
 
 // Tab is one of the entries in the tab strip.
@@ -152,7 +159,7 @@ func (m Model) Rows(tab Tab, open, query string) []Item {
 			if typed {
 				for _, w := range m.Windows {
 					if e.OwnsWindow(w.Class) {
-						items = append(items, windowItem(w))
+						items = append(items, m.windowItem(w))
 					}
 				}
 			}

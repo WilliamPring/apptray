@@ -74,16 +74,23 @@ popup_during_fullscreen leave_fullscreen
 
 ## Switching windows
 
-![switching windows: typing "fire" offers the open Firefox window above opening Firefox again; the Windows tab lists every window and finds one by its title](docs/windows.gif)
+![the window switcher: each row shows the app, then what the window shows, and its workspace; Steam is badged "needs you"; the current window is last; Tab moves down; typing "notes" and "dota" filters](docs/windows.gif)
 
-**In Search**, type an app that is already open and its windows, marked `→`, sit right
-above it: `Enter` takes you to the Firefox you already have, `↓` `Enter` opens another. An
-empty Search is just your apps.
+Bind `apptray -mode windows` to `$mod+Tab` and it is a window switcher:
 
-**The Windows tab** (`Tab`, or `apptray -mode windows`) lists every open window, the one you
-used most recently first, matched on title and app as you type. The window you are in comes
-last, so **`Enter` straight away goes back to the previous window**, like Alt-Tab. Bind it to
-`$mod+Tab` and it is a window switcher.
+- **One row per window, app first**: "Firefox  Release notes", with the app's own name and
+  the " - Mozilla Firefox" trimmed off the title. A Steam game shows by its name.
+- **Most recently used first**, the window you are in last, so **`Enter` straight away goes
+  back to the previous window**, like Alt-Tab. `Tab` moves down the list.
+- **"needs you"** marks a window asking for attention (a Steam message, a Slack mention).
+  It doesn't jump the queue; `Ctrl+G` takes you to it from anywhere in apptray.
+- **`Ctrl+1`–`Ctrl+9`** switch to the numbered row; **`Shift+Delete`** closes the selected
+  window. Closing a game takes a second press, since its progress may not be saved.
+- Type to filter by app or title.
+
+**In Search**, type an app that is already open and its windows sit right above it: `Enter`
+takes you to the Firefox you already have, `↓` `Enter` opens another. An empty Search is just
+your apps.
 
 apptray asks i3 for its windows (`i3-msg -t get_tree`, or `swaymsg` under sway) each time it
 opens, so there is nothing to run in the background.
@@ -139,10 +146,13 @@ Pins, tags, the last 50 commands and when you last opened each app are saved as 
 | `Page Up` `Page Down` | move a screenful |
 | `Enter` or click | switch to the window, open the app, run the command, or open the group |
 | `Shift+Enter` | run the command in a terminal |
-| `Tab` / `Shift+Tab` | next / previous tab (`←` `→` too, when the search box is empty) |
+| `Tab` / `Shift+Tab` | next / previous tab (`←` `→` too, when the search box is empty); opened with `-mode windows`, down / up the list |
 | `Ctrl+S` | pin or unpin the selected app ([rebindable](#settings-file)) |
 | `Ctrl+T` | tag the selected app into a group ([rebindable](#settings-file)) |
 | `Ctrl+U` | clear the search box |
+| `Ctrl+G` | switch to the window that needs you |
+| `Ctrl+1`–`Ctrl+9` | on the Windows tab: switch to that row |
+| `Shift+Delete` | on the Windows tab: close the selected window |
 | `Backspace` | in an empty search box, leave the group you're in |
 | `Esc` | close, in one press, as in rofi; while tagging, stop tagging |
 
