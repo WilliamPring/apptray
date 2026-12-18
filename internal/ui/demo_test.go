@@ -89,6 +89,9 @@ func (s *session) ctrl(name fyne.KeyName, cs int) {
 	s.hold(cs)
 }
 
+// clear empties the search box with Ctrl+U. Not Esc: that closes apptray.
+func (s *session) clear(cs int) { s.ctrl(fyne.KeyU, cs) }
+
 func (s *session) typing(text string, cs int) {
 	for _, r := range text {
 		s.input.TypedRune(r)
@@ -115,27 +118,28 @@ func record(t *testing.T, a fyne.App, out string, script func(*session)) {
 	t.Logf("wrote %s (%d frames)", out, len(s.rec.frames))
 }
 
-// windowsScript: the open windows lead Search, and typing an app that is
-// already open offers to switch to it before opening another.
+// windowsScript: typing an app that is already open offers to switch to it
+// before opening another; the Windows tab lists every window.
 func windowsScript(s *session) {
-	s.hold(170)               // windows first, most recent first, then apps
-	s.typing("fire", 150)     // switch to the open Firefox, or open a new one
-	s.key(fyne.KeyEscape, 40) //
-	s.key(fyne.KeyTab, 90)    // the Windows tab: only windows
-	s.typing("notes", 150)    // matches titles too
-	s.key(fyne.KeyEscape, 30) //
-	s.key(fyne.KeyEscape, 60) // back to Search
+	s.hold(130)             // your apps, as ever
+	s.typing("fire", 160)   // Firefox is open: switch to it, or open another
+	s.clear(40)             //
+	s.key(fyne.KeyTab, 140) // the Windows tab: every window, most recent first
+	s.typing("notes", 150)  // matches titles too
+	s.clear(30)
+	s.key(fyne.KeyTab, 20)
+	s.key(fyne.KeyTab, 60) // round to Search
 }
 
 // searchScript: fuzzy search, keywords, and > for commands.
 func searchScript(s *session) {
 	s.typing("thb", 120) // fuzzy: Thunderbird
-	s.key(fyne.KeyEscape, 40)
+	s.clear(40)
 	s.typing("patch", 150) // no name matches: qpwgraph is found by its keywords
-	s.key(fyne.KeyEscape, 40)
+	s.clear(40)
 	s.typing(">", 90)    // a command: history and programs on $PATH
 	s.typing("top", 150) // Enter runs it, Shift+Enter runs it in a terminal
-	s.key(fyne.KeyEscape, 60)
+	s.clear(60)
 }
 
 // pinsTagsScript: pin an app, then tag it into a group of your own.
@@ -149,8 +153,8 @@ func pinsTagsScript(s *session) {
 	s.key(fyne.KeyTab, 20)
 	s.key(fyne.KeyTab, 60) // Browse,
 	s.typing("wo", 160)    // where Work is now a group of its own
-	s.key(fyne.KeyEscape, 20)
-	s.key(fyne.KeyEscape, 60)
+	s.clear(20)
+	s.key(fyne.KeyTab, 60) // round to Search
 }
 
 func writePNG(t *testing.T, path string, img image.Image) {

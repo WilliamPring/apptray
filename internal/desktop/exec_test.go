@@ -80,3 +80,24 @@ func TestCommandErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestOwnsWindow(t *testing.T) {
+	tests := []struct {
+		e     Entry
+		class string
+		want  bool
+	}{
+		{Entry{ID: "brave-browser", Name: "Brave", Exec: "/usr/bin/brave %U"}, "Brave-browser", true}, // by ID
+		{Entry{ID: "org.mozilla.firefox", Name: "Firefox", Exec: "firefox"}, "firefox", true},         // reverse-DNS tail
+		{Entry{ID: "code-oss", Name: "Code - OSS", Exec: "/usr/bin/code %F"}, "Code", true},           // by program
+		{Entry{ID: "steam", Name: "Steam", Exec: "steam %U"}, "steam_app_570", false},                 // a game is not Steam
+		{Entry{ID: "x", Name: "X", Exec: "x", StartupWMClass: "Xapp"}, "xapp", true},                  // StartupWMClass decides...
+		{Entry{ID: "x", Name: "X", Exec: "x", StartupWMClass: "Xapp"}, "x", false},                    // ...alone
+		{Entry{ID: "firefox", Name: "Firefox", Exec: "firefox"}, "", false},
+	}
+	for _, tt := range tests {
+		if got := tt.e.OwnsWindow(tt.class); got != tt.want {
+			t.Errorf("%s.OwnsWindow(%q) = %v, want %v", tt.e.ID, tt.class, got, tt.want)
+		}
+	}
+}

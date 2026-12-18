@@ -184,7 +184,8 @@ func (v view) heightFor(n int) float32 {
 // built without being shown: the README demo (demo_test.go) drives it with
 // Fyne's test driver and records what it draws.
 //
-// startTab and startQuery are "home": where Esc returns to, and closes from.
+// startTab and startQuery are where it opens: -mode windows, or -mode run
+// (Search with ">" typed).
 func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery string) view {
 	cfg, st := m.Config, m.Store
 	// The whole window is derived from these. Every key handler changes one
@@ -235,7 +236,12 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 			}
 		},
 	)
-	list.OnSelected = func(i widget.ListItemID) { selected = i }
+	list.OnSelected = func(i widget.ListItemID) {
+		selected = i
+		// A click on the list gives it the keyboard focus, and a focused list
+		// keeps every key, Esc included, from the search box. Take it back.
+		w.Canvas().Focus(input)
+	}
 
 	// The one place the list is rebuilt. Every handler below ends here.
 	refresh := func() {
@@ -272,9 +278,9 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 			setHint("Enter add / remove · Esc cancel")
 			input.SetPlaceHolder("Group name...")
 		case tab == launcher.TabSearch && launcher.IsCommand(query):
-			setHint("Enter run · Shift+Enter in a terminal · Esc back")
+			setHint("Enter run · Shift+Enter in a terminal · Esc close")
 		case tab == launcher.TabWindows:
-			setHint("Enter switch to it · Tab next tab · Esc back")
+			setHint("Enter switch to it · Tab next tab · Esc close")
 		default:
 			setHint(fmt.Sprintf("Enter open · %s pin · %s tag · > run a command · Tab next tab", cfg.Keys.Pin, cfg.Keys.Tag))
 		}
@@ -444,37 +450,32 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 		setQuery("")
 	}
 
-	// Esc undoes, one step at a time, whatever you did since apptray opened,
-	// and closes it once there is nothing left to undo. So opened with
-	// -mode windows, one Esc closes it, as rofi's would; and Esc after
-	// tabbing to Windows comes back to Search rather than closing.
-	homeQuery := func() string {
-		if tab == startTab {
-			return startQuery
-		}
-		return ""
-	}
+	// Esc closes, in one press, as in rofi and dmenu: it is the key you hit
+	// the moment you change your mind, so it must never need a second go.
+	// The one exception is tagging, a mode you chose to enter: Esc leaves it.
+	// Hide first: it takes the window off screen at once, before Fyne tears
+	// it down.
 	escape := func() {
-		switch {
-		case tagging != nil:
+		if tagging != nil {
 			stopTagging()
-		case query != homeQuery():
-			setQuery(homeQuery())
-		case open != "":
-			open = ""
-			refresh()
-		case tab != startTab:
-			tab = startTab
-			setQuery(startQuery)
-		default:
-			w.Close()
+			return
 		}
+		w.Hide()
+		w.Close()
 	}
 
 	input.onKey = func(key *fyne.KeyEvent) bool {
 		switch key.Name {
 		case fyne.KeyEscape:
 			escape()
+		case fyne.KeyBackspace:
+			// With nothing left to delete, Backspace steps out of the group
+			// you are in, like going up a folder.
+			if query != "" || open == "" || tagging != nil {
+				return false
+			}
+			open = ""
+			refresh()
 		case fyne.KeyReturn, fyne.KeyEnter:
 			activate(shiftHeld())
 		case fyne.KeyDown:
@@ -519,6 +520,8 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 			move(1) // as in rofi, fzf and Emacs
 		case s.Modifier == fyne.KeyModifierControl && (s.KeyName == fyne.KeyP || s.KeyName == fyne.KeyK):
 			move(-1)
+		case s.Modifier == fyne.KeyModifierControl && s.KeyName == fyne.KeyU:
+			setQuery("") // clear the search box, as in a shell
 		default:
 			return false
 		}

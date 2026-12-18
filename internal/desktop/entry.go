@@ -28,6 +28,9 @@ type Entry struct {
 	// Keywords comes from "Keywords=Audio;Patchbay;": extra search terms the
 	// app's authors chose. This is how rofi finds qpwgraph when you type "patch".
 	Keywords []string
+	// StartupWMClass is the window class the app's windows carry, when the
+	// authors say so: how a window is told apart as this app's (see OwnsWindow).
+	StartupWMClass string
 }
 
 // ShouldShow reports whether this entry belongs in a launcher.
@@ -87,6 +90,8 @@ func ParseFile(path string) (Entry, error) {
 			e.GenericName = strings.TrimSpace(value)
 		case "Keywords":
 			e.Keywords = splitList(value)
+		case "StartupWMClass":
+			e.StartupWMClass = strings.TrimSpace(value)
 		case "Type":
 			e.Type = strings.TrimSpace(value)
 		case "NoDisplay":

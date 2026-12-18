@@ -114,12 +114,11 @@ type Model struct {
 // alongside the config's.
 //
 //	TabSearch, query ">..."   -> a command to run (see runRows)
-//	TabSearch                 -> open windows that match, then apps that
-//	                             match, the ones you use most ranked higher,
-//	                             then a last row running query as a command;
-//	                             with no query: every window, most recent
-//	                             first, then pinned apps, the most used, the
-//	                             rest
+//	TabSearch                 -> apps that match, the ones you use most
+//	                             ranked higher, each right after its open
+//	                             windows, then a last row running query as a
+//	                             command; with no query: every app, pinned,
+//	                             then most used, then the rest
 //	TabWindows                -> open windows, by title or app (see windowRows)
 //	TabBrowse, open == ""     -> one row per group, filtered by GROUP NAME
 //	TabBrowse, open == "Work" -> the apps in "Work", filtered by app name
@@ -134,14 +133,6 @@ func (m Model) Rows(tab Tab, open, query string) []Item {
 		items = m.runRows(strings.TrimPrefix(query, CommandPrefix))
 
 	case tab == TabSearch:
-		// Windows first: when Firefox is already open, typing "fire" most
-		// likely means "take me there". Down, Enter opens a new one.
-		for _, w := range m.Windows {
-			if windowMatches(w, query) {
-				items = append(items, windowItem(w))
-			}
-		}
-
 		now := time.Now()
 		matched := search.FilterBoosted(entries, query, func(e desktop.Entry) int {
 			return usageBonus(s.Frecency(e.ID, now))
@@ -152,7 +143,19 @@ func (m Model) Rows(tab Tab, open, query string) []Item {
 			// matches should not sit above the one you are spelling out.
 			matched = pinnedFirst(mostUsedFirst(matched, s, now), s)
 		}
+		typed := strings.TrimSpace(query) != ""
 		for _, e := range matched {
+			// Typing an app that is already open most likely means "take me
+			// there", so its windows go right above it: Enter switches, and
+			// Down, Enter opens another. Only once you type: the empty list
+			// is your apps, and window switching proper is the Windows tab.
+			if typed {
+				for _, w := range m.Windows {
+					if e.OwnsWindow(w.Class) {
+						items = append(items, windowItem(w))
+					}
+				}
+			}
 			items = append(items, m.appItem(e, query))
 		}
 		// Whatever you typed can also be run as a command. Last, so it never

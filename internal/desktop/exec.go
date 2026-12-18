@@ -3,6 +3,7 @@ package desktop
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"apptray/internal/spawn"
@@ -99,4 +100,30 @@ func (e Entry) Launch() error {
 		}
 	}
 	return spawn.Start(e.ID, argv)
+}
+
+// OwnsWindow reports whether a window with this class (X11 WM_CLASS, or a
+// Wayland app_id) belongs to the app: is one of its open windows.
+//
+// StartupWMClass says so outright, when the app sets it. Otherwise the class
+// is usually the app's ID ("brave-browser" for Brave-browser), the last part
+// of a reverse-DNS ID ("firefox" in org.mozilla.firefox), the program it runs
+// ("code"), or its name ("Steam"). Case never matters.
+func (e Entry) OwnsWindow(class string) bool {
+	if class == "" {
+		return false
+	}
+	if e.StartupWMClass != "" {
+		return strings.EqualFold(class, e.StartupWMClass)
+	}
+	candidates := []string{e.ID, e.ID[strings.LastIndex(e.ID, ".")+1:], e.Name}
+	if argv, err := Command(e.Exec); err == nil {
+		candidates = append(candidates, filepath.Base(argv[0]))
+	}
+	for _, c := range candidates {
+		if c != "" && strings.EqualFold(class, c) {
+			return true
+		}
+	}
+	return false
 }
