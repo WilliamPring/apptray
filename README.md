@@ -38,7 +38,7 @@ Add to `~/.config/i3/config`, then reload it with `$mod+Shift+c`:
 
 ```
 # apptray: a floating, centred popup, like rofi
-for_window [title="^apptray$"] floating enable, border none, move position center
+for_window [class="^apptray$"] floating enable, border none, move position center
 bindsym $mod+d exec --no-startup-id ~/.local/bin/apptray
 
 # optional: open straight on windows only, or as a command runner
@@ -115,6 +115,11 @@ whose description contains what you typed: their generic name ("PipeWire Graph")
 keywords ("Patchbay"), their categories ("Audio") or the program they run (`code`). This is
 the information rofi searches, read from each app's `.desktop` file. When an app was found by
 something its row doesn't show, the row says so: "matches Patchbay".
+
+**Apps open where you launched them**, even if you switch workspace while a slow one
+loads: under i3, apptray hands apps that support it (`StartupNotify=true` in their
+`.desktop` file) to i3, which puts their window on the workspace you launched from. See
+[docs/i3.md](docs/i3.md#apps-open-where-you-launched-them).
 
 Apps you open often, and recently, rank higher: with an empty search they come first (after
 your pins), and when two apps match what you type about equally well, the one you use wins.
@@ -278,8 +283,9 @@ has a problem. Run `apptray` in a terminal to see which line.
 
 **`[groups]`** defines groups by hand. The names on the right are app IDs: the `.desktop`
 filename without `.desktop` (to list them, run `ls /usr/share/applications
-~/.local/share/applications`). Unlike tags added in the window, a group defined here
-*replaces* the app's own category.
+~/.local/share/applications`). Like a tag added in the window, a group defined here adds to
+the app's own category: with `Gaming = steam; discord`, Discord shows under Gaming and
+still under Internet.
 
 ## When an app is missing
 
@@ -319,7 +325,7 @@ APPTRAY_DOCS=docs go test ./internal/ui -run TestDocs
 ```
 main.go                 wiring only
 internal/desktop/       parse and scan .desktop files, launch apps
-internal/spawn/         start programs detached, terminals, programs on $PATH
+internal/spawn/         start programs detached or through i3, terminals, programs on $PATH
 internal/search/        fuzzy matching
 internal/wm/            open windows: focus, bring here, close, through i3-msg / swaymsg
 internal/single/        one apptray at a time; a second launch closes the first

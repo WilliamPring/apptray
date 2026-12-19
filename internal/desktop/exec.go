@@ -89,6 +89,12 @@ func Command(execLine string) ([]string, error) {
 // An app marked Terminal=true (htop, nvim) draws in a terminal and has no
 // window of its own, so it is started inside one; otherwise it would run
 // with nowhere to show itself.
+//
+// An app marked StartupNotify=true is started through i3 (spawn.StartHere),
+// so its window opens on the workspace you launched it from, even if you
+// switch workspace while it loads. Not a terminal app: whether the terminal
+// announces itself is up to the terminal, and when it doesn't, i3 shows a
+// busy cursor for a minute.
 func (e Entry) Launch() error {
 	argv, err := Command(e.Exec)
 	if err != nil {
@@ -98,6 +104,9 @@ func (e Entry) Launch() error {
 		if argv, err = spawn.InTerminal(argv); err != nil {
 			return fmt.Errorf("%s: %w", e.ID, err)
 		}
+	}
+	if e.StartupNotify && !e.Terminal {
+		return spawn.StartHere(e.ID, argv)
 	}
 	return spawn.Start(e.ID, argv)
 }

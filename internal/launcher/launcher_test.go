@@ -15,10 +15,11 @@ import (
 // the name order that desktop.Scan would hand us, and a config that tags two
 // of them. The resulting groups are:
 //
-//	Graphics (GIMP), Internet (Firefox), Other (Mystery), Work (Code, Slack)
+//	Development (Code), Graphics (GIMP), Internet (Firefox, Slack),
+//	Other (Mystery), Work (Code, Slack)
 //
-// Note that Code and Slack are tagged, so they leave Development and Internet
-// entirely — a tag replaces the category, it does not add to it.
+// Code and Slack are in Work and stay in their own categories too: a config
+// group adds to the category, as a tag added in the window does.
 func fixture() ([]desktop.Entry, config.Config) {
 	entries := []desktop.Entry{
 		{ID: "code", Name: "Code", Categories: []string{"TextEditor", "Development"}},
@@ -50,7 +51,7 @@ func TestRows(t *testing.T) {
 		{"search ignores case", TabSearch, "", "GIMP", 1 + 1},
 		{"search with no match still offers to run it", TabSearch, "", "zzz", 0 + 1},
 
-		{"browse lists the groups", TabBrowse, "", "", 4},
+		{"browse lists the groups", TabBrowse, "", "", 5},
 		{"browse filters the GROUP name, not the apps", TabBrowse, "", "work", 1},
 		{"a group name that matches nothing", TabBrowse, "", "zzz", 0},
 
@@ -84,7 +85,7 @@ func TestRowsCategoriesAreDrillable(t *testing.T) {
 	got := (Model{Entries: entries, Config: cfg, Store: store.Memory()}).Rows(TabBrowse, "", "")
 
 	// Map iteration order is random, so this also pins down the sort.
-	wantTitles := []string{"Graphics", "Internet", "Other", "Work"}
+	wantTitles := []string{"Development", "Graphics", "Internet", "Other", "Work"}
 	titles := make([]string, len(got))
 	for i, item := range got {
 		titles[i] = item.Title
@@ -103,8 +104,16 @@ func TestRowsCategoriesAreDrillable(t *testing.T) {
 		}
 	}
 
-	if work := got[3]; work.Count != 2 {
-		t.Errorf("Work holds %d apps, want 2 (Code and Slack)", work.Count)
+	counts := map[string]int{}
+	for _, item := range got {
+		counts[item.Title] = item.Count
+	}
+	if counts["Work"] != 2 {
+		t.Errorf("Work holds %d apps, want 2 (Code and Slack)", counts["Work"])
+	}
+	// In Work, and still in their own categories: a config group adds.
+	if counts["Development"] != 1 || counts["Internet"] != 2 {
+		t.Errorf("Development holds %d, Internet %d; want 1 (Code) and 2 (Firefox, Slack)", counts["Development"], counts["Internet"])
 	}
 }
 
@@ -232,8 +241,8 @@ func TestScreenTagsAddToGroups(t *testing.T) {
 		t.Errorf("Favorites holds %v, want [Firefox]", titles(got))
 	}
 	// ...which stays in its category too: screen tags add, they don't move.
-	if got := (Model{Entries: entries, Config: cfg, Store: s}).Rows(TabBrowse, "Internet", ""); !reflect.DeepEqual(titles(got), []string{"Firefox"}) {
-		t.Errorf("Internet holds %v, want [Firefox]", titles(got))
+	if got := (Model{Entries: entries, Config: cfg, Store: s}).Rows(TabBrowse, "Internet", ""); !reflect.DeepEqual(titles(got), []string{"Firefox", "Slack"}) {
+		t.Errorf("Internet holds %v, want [Firefox Slack]", titles(got))
 	}
 }
 
@@ -280,11 +289,11 @@ func TestTagRowsNewGroup(t *testing.T) {
 		query string
 		want  []string
 	}{
-		{"", []string{"Graphics", "Internet", "Other", "Work"}}, // no offer for an empty name
-		{"work", []string{"Work"}},                              // exact match, case aside
-		{"wo", []string{"Work", "New group: wo"}},               // existing match comes first
-		{"Music", []string{"New group: Music"}},                 // nothing matches
-		{"  Music  ", []string{"New group: Music"}},             // trimmed
+		{"", []string{"Development", "Graphics", "Internet", "Other", "Work"}}, // no offer for an empty name
+		{"work", []string{"Work"}},                  // exact match, case aside
+		{"wo", []string{"Work", "New group: wo"}},   // existing match comes first
+		{"Music", []string{"New group: Music"}},     // nothing matches
+		{"  Music  ", []string{"New group: Music"}}, // trimmed
 	}
 	for _, tt := range tests {
 		got := titles((Model{Entries: entries, Config: cfg, Store: s}).TagRows("gimp", tt.query))

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"apptray/internal/wm"
 )
 
 // Start runs argv and returns as soon as it has been handed to the OS. It
@@ -48,6 +50,49 @@ func Start(label string, argv []string) error {
 	// than leave a zombie behind if the window happens to stay open.
 	go cmd.Wait()
 	return nil
+}
+
+// StartHere is Start for an app that tells the window manager when its
+// window appears (StartupNotify=true): i3 runs it, notes the workspace you
+// are on, and opens the app's window there, even if you switch workspace
+// while it loads. Started by apptray itself, the window would open wherever
+// you happen to be when it finally appears.
+//
+// The output still goes to the log. Without i3 (sway, another window
+// manager) it falls back to Start.
+func StartHere(label string, argv []string) error {
+	if len(argv) == 0 {
+		return errors.New("nothing to run")
+	}
+	line := "exec " + shellQuote(argv) // exec: the app replaces the shell i3 starts
+	log := openLog()
+	if log != nil {
+		defer log.Close()
+		line += " >>" + shellQuote([]string{log.Name()}) + " 2>&1"
+	}
+	if err := wmExec(line); err != nil {
+		return Start(label, argv) // no i3 to ask: start it ourselves
+	}
+	if log != nil {
+		fmt.Fprintf(log, "\n%s %s (through i3): %q\n", time.Now().Format(time.RFC3339), label, argv)
+	}
+	return nil
+}
+
+// wmExec is wm.Exec, swapped out by the tests.
+var wmExec = wm.Exec
+
+// shellQuote joins argv into one sh command line, each argument in single
+// quotes, so nothing in it is expanded. A single quote inside an argument
+// closes the quotes, adds an escaped quote and reopens them:
+//
+//	it's  ->  'it'\''s'
+func shellQuote(argv []string) string {
+	quoted := make([]string, len(argv))
+	for i, a := range argv {
+		quoted[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+	}
+	return strings.Join(quoted, " ")
 }
 
 // Shell wraps a typed command line to run through sh, as dmenu_run does,

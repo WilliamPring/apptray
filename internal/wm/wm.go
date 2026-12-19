@@ -70,6 +70,13 @@ func fullscreenCommand(id int64, mode Fullscreen) string {
 	return fmt.Sprintf("[con_id=%d] fullscreen %s", id, arg)
 }
 
+// Self is apptray's X11 window class, which the i3 rule matches on and
+// which List leaves out. Fyne sets no class of its own, so GLFW copies the
+// window's title into it: the title ui.Run gives the window must stay Self.
+// Unlike a title, a class is fixed by the program: a terminal whose title
+// happens to be "apptray" still has class Alacritty.
+const Self = "apptray"
+
 // msgCommand is i3-msg, or swaymsg under sway: sway sets $SWAYSOCK, and its
 // i3-msg, if installed at all, would talk to the wrong socket.
 func msgCommand() string {
@@ -82,8 +89,8 @@ func msgCommand() string {
 // List returns the open windows, most recently used first, except for the
 // focused window, which comes last: it is the one you were just in, so the
 // one you least likely want to switch to. The first window is therefore the
-// one before it, as with Alt-Tab. Windows titled "apptray" are left out, so
-// the launcher never lists itself.
+// one before it, as with Alt-Tab. apptray's own windows (class Self) are
+// left out, so the launcher never lists itself.
 //
 // It returns an error when no i3 or sway is running to ask.
 func List() ([]Window, error) {
@@ -125,6 +132,31 @@ func BringHere(id int64) error {
 // list apply to every command in it, so both act on the same window.
 func bringHereCommand(id int64) string {
 	return fmt.Sprintf("[con_id=%d] move container to workspace current, focus", id)
+}
+
+// Exec has i3 run line through /bin/sh, as an i3 config's exec does,
+// startup notification included: i3 notes the workspace you are on, and
+// when the program's window appears announcing that launch, i3 puts it
+// there, wherever you have gone since. Only under i3: sway quotes exec's
+// argument differently, so there it returns an error and callers start the
+// program themselves.
+func Exec(line string) error {
+	if msgCommand() != "i3-msg" {
+		return errors.New("exec through the window manager: i3 only")
+	}
+	out, err := exec.Command("i3-msg", execCommand(line)).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("exec through i3: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// execCommand quotes line for i3's command parser. Unquoted, exec's
+// argument ends at the first ";" or ","; quoted, it runs to the closing
+// quote, and i3 unescapes \" and \\ inside, nothing else.
+func execCommand(line string) string {
+	r := strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+	return `exec "` + r.Replace(line) + `"`
 }
 
 // Close asks the window with i3 container id to close, as clicking its close
@@ -192,7 +224,7 @@ func parseTree(data []byte) ([]Window, error) {
 			if class == "" {
 				class = n.AppID
 			}
-			if n.Name != "apptray" {
+			if class != Self {
 				windows = append(windows, Window{n.ID, n.Name, class, workspace, n.Focused, n.Urgent, Fullscreen(n.Fullscreen)})
 			}
 			return

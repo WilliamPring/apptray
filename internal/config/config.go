@@ -208,35 +208,38 @@ func splitIDs(value string) []string {
 	return ids
 }
 
-// GroupsFor returns every group e belongs to, in display order.
+// GroupsFor returns every group e belongs to, in display order: its own
+// category first, then the groups from [groups] that list e.ID, sorted.
 //
-// Three tiers, first match wins:
-//  1. groups from [groups] that list e.ID  (an app may be in several)
-//  2. the friendly name of the first category we recognise
-//  3. FallbackGroup
+// [groups] adds to the category and never replaces it, the same as a tag
+// added in the window: put Discord in "Gaming" and it is still in Internet,
+// where you would also look for a chat app.
 //
-// It never returns an empty slice, so callers never need a nil check.
+// The category is the friendly name of the first category we recognise, or
+// FallbackGroup. So the result is never empty and callers need no nil check.
 func (c Config) GroupsFor(e desktop.Entry) []string {
-	var groups []string
+	groups := []string{category(e)}
+	var mine []string
 	for name, ids := range c.Groups {
-		if slices.Contains(ids, e.ID) {
-			groups = append(groups, name)
+		if slices.Contains(ids, e.ID) && name != groups[0] {
+			mine = append(mine, name)
 		}
 	}
-	if len(groups) > 0 {
-		// Map iteration order is random in Go, so sort or the UI reshuffles.
-		slices.Sort(groups)
-		return groups
-	}
+	// Map iteration order is random in Go, so sort or the UI reshuffles.
+	slices.Sort(mine)
+	return append(groups, mine...)
+}
 
-	// Not every category is a "main" one: VS Code ships
-	// "TextEditor;Development;IDE;", so take the first we actually know.
+// category is e's own group: the friendly name of the first category we
+// recognise, else FallbackGroup. Not every category is a "main" one: VS Code
+// ships "TextEditor;Development;IDE;", so take the first we actually know.
+func category(e desktop.Entry) string {
 	for _, cat := range e.Categories {
 		if name, ok := friendly[cat]; ok {
-			return []string{name}
+			return name
 		}
 	}
-	return []string{FallbackGroup}
+	return FallbackGroup
 }
 
 // stripComment removes a comment from the end of a line: "tabs = top  # or

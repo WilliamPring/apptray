@@ -7,7 +7,7 @@ import (
 
 // tree is a trimmed i3 get_tree reply: two workspaces with a split
 // container and a floating window, i3bar in a dock, apptray's own window,
-// and the scratchpad.
+// a terminal titled "apptray", and the scratchpad.
 const tree = `{
   "id": 1, "type": "root", "name": "root",
   "nodes": [
@@ -22,6 +22,8 @@ const tree = `{
             {"id": 8, "type": "con", "name": "README.md - Code", "window": 200, "focused": true, "fullscreen_mode": 1,
              "window_properties": {"class": "Code"}},
             {"id": 9, "type": "con", "name": "~ - Alacritty", "window": 201,
+             "window_properties": {"class": "Alacritty"}},
+            {"id": 19, "type": "con", "name": "apptray", "window": 203,
              "window_properties": {"class": "Alacritty"}}
           ]}
         ], "floating_nodes": [
@@ -57,7 +59,9 @@ func TestParseTree(t *testing.T) {
 	want := []Window{
 		{8, "README.md - Code", "Code", "1", true, false, FullscreenOutput},
 		{9, "~ - Alacritty", "Alacritty", "1", false, false, NotFullscreen},
-		// apptray's own window and i3bar are left out.
+		// A terminal titled "apptray" is listed: it is not apptray.
+		{19, "apptray", "Alacritty", "1", false, false, NotFullscreen},
+		// apptray's own window (class apptray) and i3bar are left out.
 		{13, "Mozilla Firefox", "firefox", "web", false, true, NotFullscreen},
 		{18, "Spotify", "Spotify", "scratchpad", false, false, NotFullscreen},
 	}
@@ -105,6 +109,20 @@ func TestFocusedFullscreen(t *testing.T) {
 	// Fullscreen elsewhere, but not where you are: nothing to get out of the way.
 	if _, ok := FocusedFullscreen([]Window{{ID: 1, Focused: true}, {ID: 2, Fullscreen: FullscreenOutput}}); ok {
 		t.Error("FocusedFullscreen found a window that is not focused")
+	}
+}
+
+func TestExecCommand(t *testing.T) {
+	for _, tt := range []struct{ line, want string }{
+		{`'firefox'`, `exec "'firefox'"`},
+		// ; and , would end an unquoted exec; inside quotes they are kept.
+		{`'a' 'b;c,d'`, `exec "'a' 'b;c,d'"`},
+		// i3 unescapes \" and \\ in a quoted string.
+		{`'say "hi"' 'C:\x'`, `exec "'say \"hi\"' 'C:\\x'"`},
+	} {
+		if got := execCommand(tt.line); got != tt.want {
+			t.Errorf("execCommand(%q) = %q, want %q", tt.line, got, tt.want)
+		}
 	}
 }
 

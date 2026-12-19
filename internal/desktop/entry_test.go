@@ -1,6 +1,8 @@
 package desktop
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -34,5 +36,20 @@ func TestParseFileMissing(t *testing.T) {
 	_, err := ParseFile("testdata/does-not-exist.desktop")
 	if err == nil {
 		t.Fatal("expected an error for a missing file, got nil")
+	}
+}
+
+func TestParseFileStartupNotify(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "firefox.desktop")
+	body := "[Desktop Entry]\nType=Application\nName=Firefox\nExec=firefox %u\nStartupNotify=true\n"
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e, err := ParseFile(path)
+	if err != nil {
+		t.Fatalf("ParseFile: %v", err)
+	}
+	if !e.StartupNotify {
+		t.Error("StartupNotify=true was not read")
 	}
 }

@@ -1,5 +1,10 @@
 # Step 8 implementation guide
 
+> **Step 8 is done**, so this guide is history: it shows how the tabs were first built,
+> and some names in it have moved on since (Power and Categories became Browse, Run
+> became `>` in Search). For what apptray does now, read [README.md](README.md) and
+> [docs/i3.md](docs/i3.md); for where it is going, PLAN.md's step 11.
+
 Three docs, three jobs:
 
 | Doc | Answers |

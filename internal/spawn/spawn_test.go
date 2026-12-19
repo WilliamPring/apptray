@@ -3,6 +3,7 @@ package spawn
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -106,3 +107,44 @@ func TestPrograms(t *testing.T) {
 		t.Errorf("Programs = %q, want %q", got, want)
 	}
 }
+
+func TestShellQuoteSurvivesSh(t *testing.T) {
+	// Whatever the arguments hold, sh must hand them back unchanged: no
+	// expansion, no splitting, quotes kept.
+	argv := []string{"printf", `%s\n`, "it's", `say "hi"`, "$HOME", "a b", "~", `back\slash`, "semi;colon"}
+	out, err := exec.Command("sh", "-c", shellQuote(argv)).Output()
+	if err != nil {
+		t.Fatalf("sh: %v", err)
+	}
+	if got, want := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n"), argv[2:]; !slices.Equal(got, want) {
+		t.Errorf("sh printed %q, want %q", got, want)
+	}
+}
+
+func TestStartHereGoesThroughI3(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	var sent string
+	wmExec = func(line string) error { sent = line; return nil }
+	t.Cleanup(func() { wmExec = wmExecReal })
+
+	if err := StartHere("firefox", []string{"firefox", "--new-window"}); err != nil {
+		t.Fatalf("StartHere: %v", err)
+	}
+	want := "exec 'firefox' '--new-window' >>'" + LogPath() + "' 2>&1"
+	if sent != want {
+		t.Errorf("sent i3 %q, want %q", sent, want)
+	}
+}
+
+func TestStartHereFallsBackWithoutI3(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	wmExec = func(string) error { return errors.New("no i3") }
+	t.Cleanup(func() { wmExec = wmExecReal })
+
+	// Started by apptray itself instead, so a missing program is an error.
+	if err := StartHere("nope", []string{"apptray-no-such-program"}); err == nil {
+		t.Error("expected Start's error for a program that does not exist")
+	}
+}
+
+var wmExecReal = wmExec

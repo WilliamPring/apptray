@@ -283,7 +283,9 @@ const visibleRows = 9
 func Run(m launcher.Model, startTab launcher.Tab, startQuery string, requests <-chan string) Result {
 	a := app.New()
 	a.Settings().SetTheme(newTheme(m.Config.Theme))
-	w := a.NewWindow("apptray") // i3 will match on this title
+	// The title becomes the window's X11 class too (see wm.Self), which the
+	// i3 rule matches on: keep it wm.Self.
+	w := a.NewWindow(wm.Self)
 	v := build(w, m, startTab, startQuery)
 	if m.Config.CloseOnUnfocus {
 		// Clicking or switching away closes the launcher, as rofi does:

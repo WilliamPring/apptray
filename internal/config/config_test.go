@@ -110,14 +110,19 @@ func TestGroupsFor(t *testing.T) {
 		want  []string
 	}{
 		{
-			"an ID in two groups is in both, sorted",
-			desktop.Entry{ID: "slack"},
-			[]string{"Admin", "Work"},
+			"an ID in two groups is in both, sorted, after its category",
+			desktop.Entry{ID: "slack", Categories: []string{"Network"}},
+			[]string{"Internet", "Admin", "Work"},
 		},
 		{
-			"a user tag wins over the entry's categories",
+			"a group adds to the entry's category, never replaces it",
 			desktop.Entry{ID: "code", Categories: []string{"Development"}},
-			[]string{"Work"},
+			[]string{"Development", "Work"},
+		},
+		{
+			"in a group but no category: still in Other",
+			desktop.Entry{ID: "code"},
+			[]string{FallbackGroup, "Work"},
 		},
 		{
 			"untagged falls back to the first category we recognise",
@@ -143,8 +148,8 @@ func TestGroupsFor(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Note the second case: "code" is tagged Work, so it must NOT also
-			// pick up "Development". The tiers stop at the first match.
+			// Note the second case: "code" is in Work, and stays in
+			// Development too, as a tag added in the window would.
 			if got := c.GroupsFor(tt.entry); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("GroupsFor(%+v) = %v, want %v", tt.entry, got, tt.want)
 			}

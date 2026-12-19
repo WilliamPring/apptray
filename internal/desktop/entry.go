@@ -31,6 +31,10 @@ type Entry struct {
 	// StartupWMClass is the window class the app's windows carry, when the
 	// authors say so: how a window is told apart as this app's (see OwnsWindow).
 	StartupWMClass string
+	// StartupNotify is "StartupNotify=true": the app tells the window
+	// manager when its window appears. Launch uses that to have i3 open it
+	// on the workspace you launched it from.
+	StartupNotify bool
 }
 
 // ShouldShow reports whether this entry belongs in a launcher.
@@ -100,6 +104,8 @@ func ParseFile(path string) (Entry, error) {
 			e.Hidden = strings.TrimSpace(value) == "true"
 		case "Terminal":
 			e.Terminal = strings.TrimSpace(value) == "true"
+		case "StartupNotify":
+			e.StartupNotify = strings.TrimSpace(value) == "true"
 		case "Categories":
 			e.Categories = splitList(value)
 		}

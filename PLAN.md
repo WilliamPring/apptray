@@ -54,10 +54,27 @@ After a UX review, three parts:
    trimmed, Steam games by name), letter tiles until icons, "needs you" (i3's `urgent`) with
    `Ctrl+G`, "current", workspace badges, Tab walks the list under `-mode windows`,
    `Ctrl+1–9`, `Shift+Delete` closes (twice for a game). Ctrl not Alt: i3 often has Alt as $mod.
-2. App icons; real power actions behind a confirm step, reachable from Search; one rule for
-   groups (config groups add to the category, like tags).
+   **Done, living with i3** (see [docs/i3.md](docs/i3.md)):
+   - *One apptray at a time* (`internal/single`): the first listens on
+     `$XDG_RUNTIME_DIR/apptray.sock`; a later launch sends its `-mode` and exits. The open
+     one switches to that mode, or closes if it shows it already, so each key opens and
+     closes its own mode, as in rofi.
+   - *Bring a window here*: `Ctrl+Enter` on a window runs
+     `[con_id=N] move container to workspace current, focus` instead of going to it.
+   - *Over fullscreen games*: i3 draws nothing over a fullscreen window, and rofi escapes
+     that by being override-redirect. apptray instead turns fullscreen off on the focused
+     window while open, and back on as it closes, unless what you chose is on that
+     workspace (`ui.Result.RestoreFullscreen`).
+   - *Its own window by class, not title*: GLFW copies the title into WM_CLASS, so the i3
+     rule is `[class="^apptray$"]` and a terminal titled "apptray" is left alone (`wm.Self`).
+   - *Apps open where you launched them*: an app with `StartupNotify=true` is started with
+     `i3-msg exec`, so i3's startup notification puts its window on the workspace you
+     launched it from (`spawn.StartHere`). Terminal apps, typed commands and sway are
+     started by apptray as before.
+2. App icons; real power actions behind a confirm step, reachable from Search. **Done:** one
+   rule for groups: config groups add to the category, like tags.
 3. README: an AUR PKGBUILD, a folded theme gallery, PLAN/GUIDE moved into `docs/`, and a
-   real recording on i3 to go with the headless GIFs.
+   real recording on i3 to go with the headless GIFs. Done: an i3 guide, `docs/i3.md`.
 
 ### Grouping design (step 4+)
 - Group by the **first** entry in `Categories=` mapped to a friendly name
@@ -197,7 +214,8 @@ func DefaultPath() string
 func Load(path string) (Config, error)
 
 // GroupsFor returns every group e belongs to, in display order.
-// Resolution order:
+// Resolution order (as first written; since step 11, [groups] adds to the
+// category instead of replacing it, like tags):
 //   1. user groups from [groups] that list e.ID   (can be several)
 //   2. otherwise the friendly name of e.Categories[0]
 //   3. otherwise "Other"
