@@ -31,6 +31,9 @@ builds are fast. Build on the machine you run on; the binary is not committed.
 
 ## Use with i3
 
+The full guide, with the toggle key, urgency, games, sway and fixes for common problems, is
+[docs/i3.md](docs/i3.md). The minimum is below.
+
 Add to `~/.config/i3/config`, then reload it with `$mod+Shift+c`:
 
 ```
@@ -43,6 +46,9 @@ bindsym $mod+Tab exec --no-startup-id ~/.local/bin/apptray -mode windows
 bindsym $mod+Shift+d exec --no-startup-id ~/.local/bin/apptray -mode run
 ```
 
+- Only one apptray is ever open. Pressing an apptray key while it is open switches it to
+  that mode (`$mod+Tab` over Search goes to Windows), or closes it if it already shows that
+  mode, so `$mod+d` both opens and closes it, as with rofi.
 - If `$mod+d` already opens dmenu or rofi, comment out that line, or pick another key.
 - The `^…$` anchors make the rule match apptray's window only, not a browser tab with
   "apptray" in its title.
@@ -84,6 +90,9 @@ Bind `apptray -mode windows` to `$mod+Tab` and it is a window switcher:
   back to the previous window**, like Alt-Tab. `Tab` moves down the list.
 - **"needs you"** marks a window asking for attention (a Steam message, a Slack mention).
   It doesn't jump the queue; `Ctrl+G` takes you to it from anywhere in apptray.
+- **`Ctrl+Enter` brings the window to you**: it moves onto the workspace you are on, instead
+  of you going to it. Handy for pulling a browser next to your editor, or a window out of the
+  scratchpad.
 - **`Ctrl+1`–`Ctrl+9`** switch to the numbered row; **`Shift+Delete`** closes the selected
   window. Closing a game takes a second press, since its progress may not be saved.
 - Type to filter by app or title.
@@ -146,6 +155,7 @@ Pins, tags, the last 50 commands and when you last opened each app are saved as 
 | `Page Up` `Page Down` | move a screenful |
 | `Enter` or click | switch to the window, open the app, run the command, or open the group |
 | `Shift+Enter` | run the command in a terminal |
+| `Ctrl+Enter` | on a window: move it onto your workspace, rather than going to it |
 | `Tab` / `Shift+Tab` | next / previous tab (`←` `→` too, when the search box is empty); opened with `-mode windows`, down / up the list |
 | `Ctrl+S` | pin or unpin the selected app ([rebindable](#settings-file)) |
 | `Ctrl+T` | tag the selected app into a group ([rebindable](#settings-file)) |
@@ -293,7 +303,7 @@ go run .                  # build and run
 go test ./...             # run the tests
 ```
 
-The packages without a GUI (`desktop`, `search`, `config`, `store`, `spawn`, `wm`, `launcher`) need nothing
+The packages without a GUI (`desktop`, `search`, `config`, `store`, `spawn`, `wm`, `single`, `launcher`) need nothing
 but Go, so their tests also run on macOS.
 
 The GIFs and the theme screenshots are recorded by a test, which drives the real window
@@ -309,7 +319,8 @@ main.go                 wiring only
 internal/desktop/       parse and scan .desktop files, launch apps
 internal/spawn/         start programs detached, terminals, programs on $PATH
 internal/search/        fuzzy matching
-internal/wm/            open windows and focusing one, through i3-msg / swaymsg
+internal/wm/            open windows: focus, bring here, close, through i3-msg / swaymsg
+internal/single/        one apptray at a time; a second launch closes the first
 internal/config/        ~/.config/apptray/apptray.conf
 internal/store/         pins, tags and run history made in the window
 internal/launcher/      the rows each tab shows (no GUI imports)

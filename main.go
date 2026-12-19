@@ -9,6 +9,7 @@ import (
 	"apptray/internal/config"
 	"apptray/internal/desktop"
 	"apptray/internal/launcher"
+	"apptray/internal/single"
 	"apptray/internal/spawn"
 	"apptray/internal/store"
 	"apptray/internal/ui"
@@ -24,6 +25,22 @@ func main() {
 	tab, query, ok := launcher.ParseMode(*mode)
 	if !ok {
 		log.Fatalf("unknown -mode %q: want search, windows, browse or run", *mode)
+	}
+
+	// One apptray at a time: if one is open, it gets this -mode and switches
+	// to it, or closes if it shows that mode already. Checked before scanning
+	// anything, so the second press is quick.
+	inst, err := single.Claim(single.DefaultPath(), *mode)
+	switch {
+	case err != nil:
+		log.Printf("apptray: %v (a second press will open a second apptray)", err)
+	case inst == nil:
+		return // the open one has the request
+	}
+	defer inst.Release()
+	var requests <-chan string
+	if inst != nil {
+		requests = inst.Requests
 	}
 
 	// A missing config file is not an error: it means defaults.
@@ -67,5 +84,5 @@ func main() {
 		log.Printf("apptray: no window switching: %v", err)
 	}
 
-	ui.Run(launcher.Model{Entries: entries, Config: cfg, Store: st, Programs: programs, Windows: windows}, tab, query)
+	ui.Run(launcher.Model{Entries: entries, Config: cfg, Store: st, Programs: programs, Windows: windows}, tab, query, requests)
 }

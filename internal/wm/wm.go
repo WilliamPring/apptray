@@ -61,6 +61,25 @@ func Focus(id int64) error {
 	return nil
 }
 
+// BringHere moves the window with i3 container id onto the workspace you
+// are on, and focuses it there: the opposite of Focus, which takes you to
+// the window. "current" is the workspace of whatever has focus, which is
+// apptray's own window, floating over the workspace you opened it on.
+// A scratchpad window comes out of hiding, still floating.
+func BringHere(id int64) error {
+	out, err := exec.Command(msgCommand(), bringHereCommand(id)).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("moving window here: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// bringHereCommand is BringHere's i3 command. Criteria before a comma-joined
+// list apply to every command in it, so both act on the same window.
+func bringHereCommand(id int64) string {
+	return fmt.Sprintf("[con_id=%d] move container to workspace current, focus", id)
+}
+
 // Close asks the window with i3 container id to close, as clicking its close
 // button would: the app may still ask to save first.
 func Close(id int64) error {

@@ -68,9 +68,14 @@ func (e *searchEntry) TypedShortcut(s fyne.Shortcut) {
 // shortcuts when something other than Shift is held, so Shift-Tab arrives at
 // TypedKey looking exactly like Tab. The desktop driver does track modifiers,
 // though, and updates them before it delivers the key, so we ask it.
-func shiftHeld() bool {
+func shiftHeld() bool { return held(fyne.KeyModifierShift) }
+
+// ctrlHeld reports whether Ctrl is down right now: see shiftHeld.
+func ctrlHeld() bool { return held(fyne.KeyModifierControl) }
+
+func held(m fyne.KeyModifier) bool {
 	d, ok := fyne.CurrentApp().Driver().(fynedesktop.Driver)
-	return ok && d.CurrentKeyModifiers()&fyne.KeyModifierShift != 0
+	return ok && d.CurrentKeyModifiers()&m != 0
 }
 
 // row is one line of the list: a number (Windows tab), a mark, the title,
@@ -243,8 +248,10 @@ func (f fixedWidth) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 const visibleRows = 9
 
 // Run opens the launcher window on startTab, with startQuery already typed
-// into the search box, and blocks until it is closed.
-func Run(m launcher.Model, startTab launcher.Tab, startQuery string) {
+// into the search box, and blocks until it is closed. requests carries the
+// -mode of each apptray started while this one is open (see view.request);
+// a nil channel never delivers.
+func Run(m launcher.Model, startTab launcher.Tab, startQuery string, requests <-chan string) {
 	a := app.New()
 	a.Settings().SetTheme(newTheme(m.Config.Theme))
 	w := a.NewWindow("apptray") // i3 will match on this title
@@ -254,6 +261,11 @@ func Run(m launcher.Model, startTab launcher.Tab, startQuery string) {
 		// the moment you look elsewhere you have changed your mind.
 		a.Lifecycle().SetOnExitedForeground(w.Close)
 	}
+	go func() {
+		for mode := range requests {
+			fyne.Do(func() { v.request(mode) }) // Fyne's widgets belong to its own goroutine
+		}
+	}()
 	w.Resize(fyne.NewSize(600, v.heightFor(visibleRows)))
 	w.CenterOnScreen()
 	w.ShowAndRun()
@@ -264,6 +276,9 @@ type view struct {
 	input   *searchEntry // holds the focus and receives every key
 	list    *widget.List
 	content fyne.CanvasObject
+	// request handles another apptray key pressed while this one is open:
+	// it switches to that -mode, or closes if it shows that mode already.
+	request func(mode string)
 }
 
 // heightFor is the window height that shows exactly n rows: never a row cut
@@ -392,7 +407,7 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 					break
 				}
 			}
-			setHint("Enter switch · " + next + urgent + " · Ctrl+1–9 jump · Shift+Del close · Esc close")
+			setHint("Enter switch · Ctrl+Enter bring here · " + next + urgent + " · Shift+Del close") // the row numbers show Ctrl+1–9
 		default:
 			setHint(fmt.Sprintf("Enter open · %s pin · %s tag · > run a command · Tab next tab", cfg.Keys.Pin, cfg.Keys.Tag))
 		}
@@ -583,6 +598,26 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 		refreshKeep()
 	}
 
+	// Ctrl+Enter: bring the selected window here, onto the workspace you
+	// opened apptray on, instead of going to it.
+	bringHere := func() {
+		item, ok := current()
+		if !ok || tagging != nil {
+			return
+		}
+		if item.Bring == nil {
+			activate(false) // not a window: Ctrl+Enter is just Enter
+			return
+		}
+		if err := item.Bring(); err != nil {
+			log.Printf("apptray: %v", err)
+			status = "Could not move: " + err.Error()
+			refreshKeep()
+			return
+		}
+		w.Close()
+	}
+
 	// Ctrl+G: switch to the window that wants your attention.
 	urgent := func() {
 		for _, r := range m.Rows(launcher.TabWindows, "", "") {
@@ -643,7 +678,11 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 			open = ""
 			refresh()
 		case fyne.KeyReturn, fyne.KeyEnter:
-			activate(shiftHeld())
+			if ctrlHeld() {
+				bringHere()
+			} else {
+				activate(shiftHeld())
+			}
 		case fyne.KeyDown:
 			move(1)
 		case fyne.KeyUp:
@@ -701,6 +740,10 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 			move(1) // as in rofi, fzf and Emacs
 		case s.Modifier == fyne.KeyModifierControl && (s.KeyName == fyne.KeyP || s.KeyName == fyne.KeyK):
 			move(-1)
+		// Depending on the driver, Ctrl+Enter arrives here or at onKey;
+		// both lead to bringHere.
+		case s.Modifier == fyne.KeyModifierControl && (s.KeyName == fyne.KeyReturn || s.KeyName == fyne.KeyEnter):
+			bringHere()
 		case s.Modifier == fyne.KeyModifierControl && s.KeyName == fyne.KeyU:
 			setQuery("") // clear the search box, as in a shell
 		// Ctrl, not Alt: many i3 setups make Alt the $mod key, and i3 takes
@@ -753,8 +796,27 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 		}
 	})
 
+	// Another apptray key while this one is open. $mod+Tab over Search goes
+	// to Windows; $mod+d over Search closes, so one key opens and closes.
+	// A mode counts as shown when the tab matches and so does whether a
+	// command is typed: Search with ">" is the run mode, not search.
+	request := func(mode string) {
+		t, q, ok := launcher.ParseMode(mode)
+		if !ok || (tab == t && launcher.IsCommand(query) == launcher.IsCommand(q)) {
+			w.Hide()
+			w.Close()
+			return
+		}
+		startTab = t // so Tab behaves as if opened in this mode: down the list in Windows
+		setTab(t)    // also stops tagging, and drops a command or a group
+		if q != "" {
+			setQuery(q)
+		}
+		w.RequestFocus()
+	}
+
 	setQuery(startQuery)
-	return view{input: input, list: list, content: content}
+	return view{input: input, list: list, content: content, request: request}
 }
 
 // placeholder is the search box's hint while it is empty.
