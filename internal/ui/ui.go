@@ -244,14 +244,43 @@ func (f fixedWidth) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 	}
 }
 
+// Result is how the launcher was left, for main to tidy up after it: put a
+// fullscreen game back into fullscreen, unless that would hide what you
+// went for.
+type Result struct {
+	// Here is true when what you chose shows on the workspace apptray opened
+	// on: a window brought here, an app started, a command run.
+	Here bool
+	// Window and Workspace are the window switched to, if you switched to
+	// one (Enter on a window, Ctrl+G). Zero when you didn't.
+	Window    int64
+	Workspace string
+}
+
+// RestoreFullscreen reports whether game, the fullscreen window apptray
+// took out of fullscreen to show itself, should go back to fullscreen now
+// that apptray has closed. Yes when you closed apptray (Esc, clicking away,
+// the key again), went back to the game, or switched to another workspace,
+// where the game waits fullscreen for you. No when what you chose is on the
+// game's workspace: fullscreen would cover it. Press $mod+f there yourself.
+func (r Result) RestoreFullscreen(game wm.Window) bool {
+	switch {
+	case r.Here:
+		return false
+	case r.Window == 0, r.Window == game.ID:
+		return true
+	}
+	return r.Workspace != game.Workspace
+}
+
 // visibleRows is how many rows the window is sized to show.
 const visibleRows = 9
 
 // Run opens the launcher window on startTab, with startQuery already typed
 // into the search box, and blocks until it is closed. requests carries the
 // -mode of each apptray started while this one is open (see view.request);
-// a nil channel never delivers.
-func Run(m launcher.Model, startTab launcher.Tab, startQuery string, requests <-chan string) {
+// a nil channel never delivers. It returns how the launcher was left.
+func Run(m launcher.Model, startTab launcher.Tab, startQuery string, requests <-chan string) Result {
 	a := app.New()
 	a.Settings().SetTheme(newTheme(m.Config.Theme))
 	w := a.NewWindow("apptray") // i3 will match on this title
@@ -269,6 +298,7 @@ func Run(m launcher.Model, startTab launcher.Tab, startQuery string, requests <-
 	w.Resize(fyne.NewSize(600, v.heightFor(visibleRows)))
 	w.CenterOnScreen()
 	w.ShowAndRun()
+	return *v.result
 }
 
 // view is what build makes: the parts Run and the demo need afterwards.
@@ -279,6 +309,7 @@ type view struct {
 	// request handles another apptray key pressed while this one is open:
 	// it switches to that -mode, or closes if it shows that mode already.
 	request func(mode string)
+	result  *Result // how it was left, filled in as it closes
 }
 
 // heightFor is the window height that shows exactly n rows: never a row cut
@@ -308,6 +339,7 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 	var tagging *launcher.Item // the app being tagged; nil when not tagging
 	confirm := -1              // a careful window's row, after one Shift+Delete
 	status := ""               // a one-off message: "Pinned Firefox", an error
+	result := &Result{}        // how the launcher was left, for Run to return
 	if n := len(cfg.Warnings); n > 0 {
 		// Load printed the details to stderr, which nobody sees when i3
 		// starts apptray. Say here that there is something to look at.
@@ -542,6 +574,11 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 				refresh()
 				return
 			}
+			if item.Kind == launcher.KindWindow {
+				result.Window, result.Workspace = item.Window, item.Workspace
+			} else {
+				result.Here = true // an app or a command: it opens where you are
+			}
 			w.Close() // the launcher's job is done; get out of the way
 		}
 	}
@@ -615,6 +652,7 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 			refreshKeep()
 			return
 		}
+		result.Here = true
 		w.Close()
 	}
 
@@ -627,6 +665,7 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 					refresh()
 					return
 				}
+				result.Window, result.Workspace = r.Window, r.Workspace
 				w.Close()
 				return
 			}
@@ -816,7 +855,7 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 	}
 
 	setQuery(startQuery)
-	return view{input: input, list: list, content: content, request: request}
+	return view{input: input, list: list, content: content, request: request, result: result}
 }
 
 // placeholder is the search box's hint while it is empty.

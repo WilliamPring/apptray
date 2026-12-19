@@ -19,7 +19,7 @@ const tree = `{
       {"id": 5, "type": "con", "name": "content", "nodes": [
         {"id": 6, "type": "workspace", "name": "1", "nodes": [
           {"id": 7, "type": "con", "name": "", "window": null, "nodes": [
-            {"id": 8, "type": "con", "name": "README.md - Code", "window": 200, "focused": true,
+            {"id": 8, "type": "con", "name": "README.md - Code", "window": 200, "focused": true, "fullscreen_mode": 1,
              "window_properties": {"class": "Code"}},
             {"id": 9, "type": "con", "name": "~ - Alacritty", "window": 201,
              "window_properties": {"class": "Alacritty"}}
@@ -55,11 +55,11 @@ func TestParseTree(t *testing.T) {
 		t.Fatalf("parseTree: %v", err)
 	}
 	want := []Window{
-		{8, "README.md - Code", "Code", "1", true, false},
-		{9, "~ - Alacritty", "Alacritty", "1", false, false},
+		{8, "README.md - Code", "Code", "1", true, false, FullscreenOutput},
+		{9, "~ - Alacritty", "Alacritty", "1", false, false, NotFullscreen},
 		// apptray's own window and i3bar are left out.
-		{13, "Mozilla Firefox", "firefox", "web", false, true},
-		{18, "Spotify", "Spotify", "scratchpad", false, false},
+		{13, "Mozilla Firefox", "firefox", "web", false, true, NotFullscreen},
+		{18, "Spotify", "Spotify", "scratchpad", false, false, NotFullscreen},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("parseTree =\n%+v\nwant\n%+v", got, want)
@@ -80,8 +80,31 @@ func TestParseTreeSway(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseTree: %v", err)
 	}
-	if want := []Window{{3, "foot", "foot", "2", false, false}}; !reflect.DeepEqual(got, want) {
+	if want := []Window{{3, "foot", "foot", "2", false, false, NotFullscreen}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("parseTree = %+v, want %+v", got, want)
+	}
+}
+
+func TestFullscreenCommand(t *testing.T) {
+	for mode, want := range map[Fullscreen]string{
+		NotFullscreen:    "[con_id=7] fullscreen disable",
+		FullscreenOutput: "[con_id=7] fullscreen enable",
+		FullscreenGlobal: "[con_id=7] fullscreen enable global",
+	} {
+		if got := fullscreenCommand(7, mode); got != want {
+			t.Errorf("fullscreenCommand(7, %d) = %q, want %q", mode, got, want)
+		}
+	}
+}
+
+func TestFocusedFullscreen(t *testing.T) {
+	game := Window{ID: 5, Workspace: "9", Focused: true, Fullscreen: FullscreenOutput}
+	if got, ok := FocusedFullscreen([]Window{{ID: 1}, game}); !ok || got.ID != 5 {
+		t.Errorf("FocusedFullscreen = %+v, %v; want the game", got, ok)
+	}
+	// Fullscreen elsewhere, but not where you are: nothing to get out of the way.
+	if _, ok := FocusedFullscreen([]Window{{ID: 1, Focused: true}, {ID: 2, Fullscreen: FullscreenOutput}}); ok {
+		t.Error("FocusedFullscreen found a window that is not focused")
 	}
 }
 

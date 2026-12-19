@@ -58,14 +58,15 @@ func (m Model) windowRows(query string) []Item {
 func (m Model) windowItem(w wm.Window) Item {
 	id := w.ID
 	item := Item{
-		Subtitle: w.Workspace,
-		Run:      func() error { return wm.Focus(id) },
-		Close:    func() error { return wm.Close(id) },
-		Bring:    func() error { return wm.BringHere(id) },
-		Kind:     KindWindow,
-		Window:   w.ID,
-		Current:  w.Focused,
-		Urgent:   w.Urgent,
+		Subtitle:  w.Workspace,
+		Run:       func() error { return wm.Focus(id) },
+		Close:     func() error { return wm.Close(id) },
+		Bring:     func() error { return wm.BringHere(id) },
+		Kind:      KindWindow,
+		Window:    w.ID,
+		Workspace: w.Workspace,
+		Current:   w.Focused,
+		Urgent:    w.Urgent,
 	}
 	switch app, ok := m.appFor(w.Class); {
 	case strings.HasPrefix(w.Class, "steam_app_"):

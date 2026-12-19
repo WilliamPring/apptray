@@ -21,6 +21,53 @@ type Window struct {
 	Workspace string // "1", "web", or "scratchpad"
 	Focused   bool   // the window that had focus when apptray asked
 	Urgent    bool   // it wants your attention: a message, a finished download
+	// Fullscreen is NotFullscreen, or how the window is fullscreen: over its
+	// own monitor (the usual $mod+f), or over every monitor.
+	Fullscreen Fullscreen
+}
+
+// Fullscreen is i3's fullscreen_mode: 0, 1 or 2.
+type Fullscreen int
+
+const (
+	NotFullscreen    Fullscreen = iota
+	FullscreenOutput            // over its own monitor: what $mod+f does
+	FullscreenGlobal            // over every monitor: "fullscreen enable global"
+)
+
+// FocusedFullscreen is the window you were in, if it is fullscreen. i3
+// draws nothing over a fullscreen window except its own dialogs, so
+// apptray's window would open hidden behind it.
+func FocusedFullscreen(windows []Window) (Window, bool) {
+	for _, w := range windows {
+		if w.Focused && w.Fullscreen != NotFullscreen {
+			return w, true
+		}
+	}
+	return Window{}, false
+}
+
+// SetFullscreen puts the window with i3 container id into fullscreen mode
+// mode, or takes it out with NotFullscreen. Turning it on also focuses it
+// if it is on the workspace you are on; on another workspace, you stay
+// where you are.
+func SetFullscreen(id int64, mode Fullscreen) error {
+	out, err := exec.Command(msgCommand(), fullscreenCommand(id, mode)).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("setting fullscreen: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func fullscreenCommand(id int64, mode Fullscreen) string {
+	arg := "disable"
+	switch mode {
+	case FullscreenOutput:
+		arg = "enable"
+	case FullscreenGlobal:
+		arg = "enable global"
+	}
+	return fmt.Sprintf("[con_id=%d] fullscreen %s", id, arg)
 }
 
 // msgCommand is i3-msg, or swaymsg under sway: sway sets $SWAYSOCK, and its
@@ -98,8 +145,9 @@ type node struct {
 	Name       string `json:"name"` // a window's title, a workspace's name
 	Focused    bool   `json:"focused"`
 	Urgent     bool   `json:"urgent"`
-	Window     *int64 `json:"window"` // the X11 window id; null for containers
-	AppID      string `json:"app_id"` // sway's Wayland windows have this instead
+	Fullscreen int    `json:"fullscreen_mode"` // 0 no, 1 its output, 2 global
+	Window     *int64 `json:"window"`          // the X11 window id; null for containers
+	AppID      string `json:"app_id"`          // sway's Wayland windows have this instead
 	Properties struct {
 		Class string `json:"class"`
 	} `json:"window_properties"`
@@ -145,7 +193,7 @@ func parseTree(data []byte) ([]Window, error) {
 				class = n.AppID
 			}
 			if n.Name != "apptray" {
-				windows = append(windows, Window{n.ID, n.Name, class, workspace, n.Focused, n.Urgent})
+				windows = append(windows, Window{n.ID, n.Name, class, workspace, n.Focused, n.Urgent, Fullscreen(n.Fullscreen)})
 			}
 			return
 		}

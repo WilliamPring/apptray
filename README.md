@@ -60,16 +60,18 @@ bindsym $mod+Shift+d exec --no-startup-id ~/.local/bin/apptray -mode run
 
 ### Games and fullscreen windows
 
-Getting out of a fullscreen game to glance at a browser is where i3 fights you. Three things
-help, all in your i3 config:
+i3 draws nothing over a fullscreen window, so apptray steps in: opened from a fullscreen
+window, it takes that window out of fullscreen while it is open, and puts fullscreen back
+when you close it or switch to another workspace. When what you chose ends up on the
+game's workspace (`Ctrl+Enter`, or starting an app), fullscreen stays off so it doesn't
+cover it: press `$mod+f` when you're done. The game is resized each time, which a few games
+show as a flash.
+
+It also helps to give games a workspace of their own, in your i3 config:
 
 ```
-# games on a workspace of their own: switching away is just changing workspace,
-# and the game stays fullscreen where it is (Proton/Steam games are steam_app_<id>)
+# switching away is just changing workspace (Proton/Steam games are steam_app_<id>)
 assign [class="^steam_app_"] 9
-
-# show apptray over a fullscreen window: by default i3 hides new popups behind it
-popup_during_fullscreen leave_fullscreen
 ```
 
 - With the game on workspace 9, `apptray -mode windows` or typing `brave` in Search takes

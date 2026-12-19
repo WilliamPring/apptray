@@ -50,12 +50,13 @@ type Item struct {
 	Pinned bool
 
 	// Windows only.
-	Window  int64        // the window's id, so the UI can drop a row it closed
-	Current bool         // the window you were in when apptray opened
-	Urgent  bool         // it wants your attention
-	Close   func() error // closes the window
-	Bring   func() error // Ctrl+Enter: moves the window onto your workspace
-	Careful bool         // closing loses work (a game): ask twice
+	Window    int64        // the window's id, so the UI can drop a row it closed
+	Workspace string       // where it is: "3", "web", "scratchpad"
+	Current   bool         // the window you were in when apptray opened
+	Urgent    bool         // it wants your attention
+	Close     func() error // closes the window
+	Bring     func() error // Ctrl+Enter: moves the window onto your workspace
+	Careful   bool         // closing loses work (a game): ask twice
 }
 
 // Tab is one of the entries in the tab strip.
