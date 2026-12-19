@@ -61,6 +61,7 @@ func (m Model) windowItem(w wm.Window) Item {
 		Subtitle: w.Workspace,
 		Run:      func() error { return wm.Focus(id) },
 		Close:    func() error { return wm.Close(id) },
+		Bring:    func() error { return wm.BringHere(id) },
 		Kind:     KindWindow,
 		Window:   w.ID,
 		Current:  w.Focused,

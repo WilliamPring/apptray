@@ -54,6 +54,7 @@ type Item struct {
 	Current bool         // the window you were in when apptray opened
 	Urgent  bool         // it wants your attention
 	Close   func() error // closes the window
+	Bring   func() error // Ctrl+Enter: moves the window onto your workspace
 	Careful bool         // closing loses work (a game): ask twice
 }
 

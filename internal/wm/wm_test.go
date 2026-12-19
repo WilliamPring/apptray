@@ -85,6 +85,12 @@ func TestParseTreeSway(t *testing.T) {
 	}
 }
 
+func TestBringHereCommand(t *testing.T) {
+	if got, want := bringHereCommand(42), "[con_id=42] move container to workspace current, focus"; got != want {
+		t.Errorf("bringHereCommand(42) = %q, want %q", got, want)
+	}
+}
+
 func TestParseTreeRejectsJunk(t *testing.T) {
 	for _, junk := range []string{"", "not json", "[]", "{}"} {
 		if _, err := parseTree([]byte(junk)); err == nil {
