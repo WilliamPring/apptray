@@ -84,5 +84,25 @@ func main() {
 		log.Printf("apptray: no window switching: %v", err)
 	}
 
-	ui.Run(launcher.Model{Entries: entries, Config: cfg, Store: st, Programs: programs, Windows: windows}, tab, query, requests)
+	// i3 draws nothing over a fullscreen window but its own dialogs, so
+	// opened from a fullscreen game, apptray would be hidden behind it. Take
+	// the game out of fullscreen while apptray is open, and put it back
+	// afterwards unless that would cover what you chose (see
+	// Result.RestoreFullscreen).
+	game, fullscreen := wm.FocusedFullscreen(windows)
+	if fullscreen {
+		if err := wm.SetFullscreen(game.ID, wm.NotFullscreen); err != nil {
+			log.Printf("apptray: %v", err)
+			fullscreen = false
+		}
+	}
+
+	res := ui.Run(launcher.Model{Entries: entries, Config: cfg, Store: st, Programs: programs, Windows: windows}, tab, query, requests)
+
+	if fullscreen && res.RestoreFullscreen(game) {
+		// Fails harmlessly if you closed the game from apptray.
+		if err := wm.SetFullscreen(game.ID, game.Fullscreen); err != nil {
+			log.Printf("apptray: %v", err)
+		}
+	}
 }
