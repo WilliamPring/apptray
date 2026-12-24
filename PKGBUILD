@@ -8,7 +8,7 @@ url='https://github.com/will/apptray'
 license=('MIT')
 depends=('go' 'xclip')
 makedepends=('go')
-source=("${pkgname}-${pkgver}.tar.gz::https://github.com/will/apptray/archive/refs/tags/v${pkgver}.tar.gz")
+source=("https://github.com/will/apptray/archive/refs/tags/v${pkgver}.tar.gz")
 sha256sums=('SKIP')
 
 build() {
