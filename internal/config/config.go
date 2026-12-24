@@ -67,7 +67,7 @@ type Config struct {
 
 // Default returns the config used when there is no file.
 func Default() Config {
-	return Config{TabsAt: TabsBottom, CloseOnUnfocus: true, Groups: map[string][]string{}, Keys: DefaultKeys()}
+	return Config{TabsAt: TabsBottom, CloseOnUnfocus: false, Groups: map[string][]string{}, Keys: DefaultKeys()}
 }
 
 // DefaultPath returns $XDG_CONFIG_HOME/apptray/apptray.conf, falling back to

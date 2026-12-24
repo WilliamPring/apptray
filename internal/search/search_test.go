@@ -2,16 +2,23 @@ package search
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"apptray/internal/desktop"
 )
 
+// entryWithLower creates a desktop.Entry with NameLower computed, as ParseFile would.
+func entryWithLower(e desktop.Entry) desktop.Entry {
+	e.NameLower = strings.ToLower(e.Name)
+	return e
+}
+
 func TestFilter(t *testing.T) {
 	entries := []desktop.Entry{
-		{Name: "Firefox"},
-		{Name: "Brave"},
-		{Name: "LibreOffice Writer"},
+		entryWithLower(desktop.Entry{Name: "Firefox"}),
+		entryWithLower(desktop.Entry{Name: "Brave"}),
+		entryWithLower(desktop.Entry{Name: "LibreOffice Writer"}),
 	}
 
 	// Table-driven test: one row per case, same checking code for all.
@@ -44,9 +51,9 @@ func TestFilter(t *testing.T) {
 
 func TestFilterRanks(t *testing.T) {
 	entries := []desktop.Entry{
-		{Name: "Firefox"},
-		{Name: "Brave"},
-		{Name: "LibreOffice Writer"},
+		entryWithLower(desktop.Entry{Name: "Firefox"}),
+		entryWithLower(desktop.Entry{Name: "Brave"}),
+		entryWithLower(desktop.Entry{Name: "LibreOffice Writer"}),
 	}
 
 	// Both names contain f-i-r-e in order, so matching alone is not enough:
@@ -102,10 +109,10 @@ func TestScorePrefersWordStarts(t *testing.T) {
 
 func TestFilterFindsAppsByWhatTheyDo(t *testing.T) {
 	entries := []desktop.Entry{
-		{Name: "Firefox", GenericName: "Web Browser", Exec: "/usr/lib/firefox/firefox %u"},
-		{Name: "qpwgraph", GenericName: "PipeWire Graph", Keywords: []string{"Audio", "Patchbay"}},
-		{Name: "Visual Studio Code", Exec: "/usr/bin/code --new-window %F"},
-		{Name: "Patch Notes", Categories: []string{"Office"}},
+		entryWithLower(desktop.Entry{Name: "Firefox", GenericName: "Web Browser", Exec: "/usr/lib/firefox/firefox %u"}),
+		entryWithLower(desktop.Entry{Name: "qpwgraph", GenericName: "PipeWire Graph", Keywords: []string{"Audio", "Patchbay"}}),
+		entryWithLower(desktop.Entry{Name: "Visual Studio Code", Exec: "/usr/bin/code --new-window %F"}),
+		entryWithLower(desktop.Entry{Name: "Patch Notes", Categories: []string{"Office"}}),
 	}
 
 	tests := []struct {
@@ -134,10 +141,10 @@ func TestFilterFindsAppsByWhatTheyDo(t *testing.T) {
 
 func TestFilterBoosted(t *testing.T) {
 	entries := []desktop.Entry{
-		{ID: "chromium", Name: "Chromium"},
-		{ID: "code", Name: "Code"},
-		{ID: "firefox", Name: "Firefox"},
-		{ID: "writer", Name: "LibreOffice Writer"},
+		entryWithLower(desktop.Entry{ID: "chromium", Name: "Chromium"}),
+		entryWithLower(desktop.Entry{ID: "code", Name: "Code"}),
+		entryWithLower(desktop.Entry{ID: "firefox", Name: "Firefox"}),
+		entryWithLower(desktop.Entry{ID: "writer", Name: "LibreOffice Writer"}),
 	}
 	used := map[string]int{"code": 25, "writer": 25}
 	boost := func(e desktop.Entry) int { return used[e.ID] }

@@ -225,6 +225,7 @@ func demoApps() []desktop.Entry {
 	}
 	for i := range apps {
 		apps[i].Type = "Application"
+		apps[i].NameLower = strings.ToLower(apps[i].Name)
 	}
 	// In the order desktop.Scan hands them over: by name, ignoring case.
 	slices.SortFunc(apps, func(a, b desktop.Entry) int {

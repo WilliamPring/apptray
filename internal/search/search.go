@@ -26,20 +26,28 @@ const (
 // with dynamic programming), but it is one pass, easy to reason about, and
 // right for the handful of apps a menu holds.
 func Score(s, query string) (int, bool) {
-	q := []rune(strings.ToLower(strings.TrimSpace(query)))
+	return scoreLower(strings.ToLower(s), strings.ToLower(strings.TrimSpace(query)))
+}
+
+// scoreLower does the actual scoring on already-lowercased strings, to avoid
+// re-lowercasing when the caller already has the lowercased form (e.g. from
+// a precomputed field). This is an optimization for the launcher, which
+// lowercases entry names once at scan time.
+func scoreLower(hay, q string) (int, bool) {
 	if len(q) == 0 {
 		return 0, true
 	}
-	hay := []rune(strings.ToLower(s))
+	hayR := []rune(hay)
+	qR := []rune(q)
 
 	score := 0
 	at := 0    // where in hay the next letter may start looking
 	prev := -2 // where the previous letter matched; -2 so it is never "adjacent"
 
-	for _, want := range q {
+	for _, want := range qR {
 		pos := -1
-		for i := at; i < len(hay); i++ {
-			if hay[i] == want {
+		for i := at; i < len(hayR); i++ {
+			if hayR[i] == want {
 				pos = i
 				break
 			}
@@ -51,7 +59,7 @@ func Score(s, query string) (int, bool) {
 		switch {
 		case pos == prev+1:
 			score += bonusConsecutive
-		case pos == 0 || isBoundary(hay[pos-1]):
+		case pos == 0 || isBoundary(hayR[pos-1]):
 			score += bonusWordStart
 		}
 		score -= (pos - at) * penaltyGap
@@ -108,13 +116,14 @@ func FilterBoosted(entries []desktop.Entry, query string, boost func(desktop.Ent
 		score int
 	}
 
+	queryLower := strings.ToLower(strings.TrimSpace(query))
 	var hits []hit
 	for _, e := range entries {
 		bonus := 0
 		if boost != nil {
 			bonus = boost(e)
 		}
-		if score, ok := Score(e.Name, query); ok {
+		if score, ok := scoreLower(e.NameLower, queryLower); ok {
 			hits = append(hits, hit{e, 0, score + bonus})
 		} else if describedBy(e, query) {
 			hits = append(hits, hit{e, 1, bonus})

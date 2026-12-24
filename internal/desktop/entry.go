@@ -13,6 +13,8 @@ type Entry struct {
 	ID      string
 	Name    string
 	Exec    string
+	// NameLower is the lowercase version of Name, precomputed for search performance.
+	NameLower string
 	Comment string
 	// GenericName says what kind of app it is: "Web Browser" for Firefox,
 	// "PipeWire Graph" for qpwgraph. Searched, so you can find an app by
@@ -86,6 +88,7 @@ func ParseFile(path string) (Entry, error) {
 		switch strings.TrimSpace(key) {
 		case "Name":
 			e.Name = strings.TrimSpace(value)
+			e.NameLower = strings.ToLower(e.Name)
 		case "Exec":
 			e.Exec = strings.TrimSpace(value)
 		case "Comment":

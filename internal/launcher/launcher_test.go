@@ -2,6 +2,7 @@ package launcher
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,6 +11,12 @@ import (
 	"apptray/internal/store"
 	"apptray/internal/wm"
 )
+
+// entryWithLower creates a desktop.Entry with NameLower computed, as ParseFile would.
+func entryWithLower(e desktop.Entry) desktop.Entry {
+	e.NameLower = strings.ToLower(e.Name)
+	return e
+}
 
 // fixture returns the same small world for every test: five apps, already in
 // the name order that desktop.Scan would hand us, and a config that tags two
@@ -22,11 +29,11 @@ import (
 // group adds to the category, as a tag added in the window does.
 func fixture() ([]desktop.Entry, config.Config) {
 	entries := []desktop.Entry{
-		{ID: "code", Name: "Code", Categories: []string{"TextEditor", "Development"}},
-		{ID: "firefox", Name: "Firefox", Categories: []string{"Network", "WebBrowser"}},
-		{ID: "gimp", Name: "GIMP", Categories: []string{"Graphics"}},
-		{ID: "mystery", Name: "Mystery"},
-		{ID: "slack", Name: "Slack", Categories: []string{"Network"}},
+		entryWithLower(desktop.Entry{ID: "code", Name: "Code", Categories: []string{"TextEditor", "Development"}}),
+		entryWithLower(desktop.Entry{ID: "firefox", Name: "Firefox", Categories: []string{"Network", "WebBrowser"}}),
+		entryWithLower(desktop.Entry{ID: "gimp", Name: "GIMP", Categories: []string{"Graphics"}}),
+		entryWithLower(desktop.Entry{ID: "mystery", Name: "Mystery"}),
+		entryWithLower(desktop.Entry{ID: "slack", Name: "Slack", Categories: []string{"Network"}}),
 	}
 	cfg := config.Config{
 		TabsAt: config.TabsBottom,
@@ -388,9 +395,9 @@ func TestMostUsedAppsRankHigher(t *testing.T) {
 
 func TestAppRowsSayWhatAnAppIs(t *testing.T) {
 	entries := []desktop.Entry{
-		{ID: "firefox", Name: "Firefox", GenericName: "Firefox"},
-		{ID: "qpwgraph", Name: "qpwgraph", GenericName: "PipeWire Graph",
-			Keywords: []string{"Patchbay"}, Categories: []string{"AudioVideo"}},
+		entryWithLower(desktop.Entry{ID: "firefox", Name: "Firefox", GenericName: "Firefox"}),
+		entryWithLower(desktop.Entry{ID: "qpwgraph", Name: "qpwgraph", GenericName: "PipeWire Graph",
+			Keywords: []string{"Patchbay"}, Categories: []string{"AudioVideo"}}),
 	}
 	m := Model{Entries: entries, Config: config.Default(), Store: store.Memory()}
 
@@ -419,8 +426,8 @@ func TestAppRowsSayWhatAnAppIs(t *testing.T) {
 func TestWindowRows(t *testing.T) {
 	m := Model{Store: store.Memory(),
 		Entries: []desktop.Entry{
-			{ID: "firefox", Name: "Firefox", Exec: "firefox %u"},
-			{ID: "code-oss", Name: "Code", Exec: "/usr/bin/code %F"},
+			entryWithLower(desktop.Entry{ID: "firefox", Name: "Firefox", Exec: "firefox %u"}),
+			entryWithLower(desktop.Entry{ID: "code-oss", Name: "Code", Exec: "/usr/bin/code %F"}),
 		},
 		Windows: []wm.Window{
 			{ID: 1, Title: "~ - Alacritty", Class: "Alacritty", Workspace: "1"},

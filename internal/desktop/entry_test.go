@@ -14,10 +14,11 @@ func TestParseFile(t *testing.T) {
 	}
 
 	want := Entry{
-		ID:      "sample",     // basename of the path, minus ".desktop"
-		Name:    "Sample App", // not "Application Exemple", not "New Window"
-		Exec:    "sample --flag %U",
-		Comment: "Just a sample",
+		ID:        "sample",     // basename of the path, minus ".desktop"
+		Name:      "Sample App", // not "Application Exemple", not "New Window"
+		Exec:      "sample --flag %U",
+		NameLower: "sample app",
+		Comment:   "Just a sample",
 		// Translations (GenericName[fr]) are skipped, like Name[fr].
 		GenericName: "Sample Viewer",
 		Keywords:    []string{"Demo", "Patchbay"},

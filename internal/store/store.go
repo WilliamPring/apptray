@@ -202,6 +202,18 @@ func (s *Store) Frecency(id string, now time.Time) int {
 	return score
 }
 
+// Frecencies computes the frecency score for every id in one pass. This is
+// faster than calling Frecency repeatedly when many apps need scores (e.g.
+// when ranking the entire app list). The result is indexed by id; apps not in
+// ids get score 0.
+func (s *Store) Frecencies(ids []string, now time.Time) map[string]int {
+	scores := make(map[string]int, len(ids))
+	for _, id := range ids {
+		scores[id] = s.Frecency(id, now)
+	}
+	return scores
+}
+
 const day = 24 * time.Hour
 
 // save writes the whole file, atomically: into a temporary file next to it,

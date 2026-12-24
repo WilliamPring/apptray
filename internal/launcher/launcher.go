@@ -143,14 +143,21 @@ func (m Model) Rows(tab Tab, open, query string) []Item {
 
 	case tab == TabSearch:
 		now := time.Now()
+		// Compute frecency scores once, use them for both ranking and sorting.
+		// This avoids O(n log n) repeated Frecency() calls during sort.
+		allIDs := make([]string, len(entries))
+		for i, e := range entries {
+			allIDs[i] = e.ID
+		}
+		frecencies := s.Frecencies(allIDs, now)
 		matched := search.FilterBoosted(entries, query, func(e desktop.Entry) int {
-			return usageBonus(s.Frecency(e.ID, now))
+			return usageBonus(frecencies[e.ID])
 		})
 		if strings.TrimSpace(query) == "" {
 			// Pins lead only the unfiltered list, then what you use most.
 			// Once you type, the best match wins: a pinned app that barely
 			// matches should not sit above the one you are spelling out.
-			matched = pinnedFirst(mostUsedFirst(matched, s, now), s)
+			matched = pinnedFirst(mostUsedFirst(matched, frecencies), s)
 		}
 		typed := strings.TrimSpace(query) != ""
 		for _, e := range matched {
@@ -355,10 +362,10 @@ func usageBonus(frecency int) int {
 // mostUsedFirst orders entries by frecency, most used first. The sort is
 // stable, so apps never launched keep their alphabetical order after the
 // rest. Like pinnedFirst, it builds a new slice.
-func mostUsedFirst(entries []desktop.Entry, s *store.Store, now time.Time) []desktop.Entry {
+func mostUsedFirst(entries []desktop.Entry, frecencies map[string]int) []desktop.Entry {
 	out := slices.Clone(entries)
 	slices.SortStableFunc(out, func(a, b desktop.Entry) int {
-		return s.Frecency(b.ID, now) - s.Frecency(a.ID, now)
+		return frecencies[b.ID] - frecencies[a.ID]
 	})
 	return out
 }
