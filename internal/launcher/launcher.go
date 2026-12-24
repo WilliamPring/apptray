@@ -10,8 +10,10 @@ import (
 	"strings"
 	"time"
 
+	"apptray/internal/clipboard"
 	"apptray/internal/config"
 	"apptray/internal/desktop"
+	"apptray/internal/history"
 	"apptray/internal/search"
 	"apptray/internal/store"
 	"apptray/internal/wm"
@@ -111,11 +113,13 @@ func ParseMode(s string) (tab Tab, query string, ok bool) {
 // Model is everything the rows are made from. Its zero value is not usable:
 // Store must be set (store.Memory() will do).
 type Model struct {
-	Entries  []desktop.Entry // installed apps, sorted by name
-	Config   config.Config
-	Store    *store.Store // pins, tags and run history made on screen
-	Programs []string     // executables on $PATH, sorted, for ">" commands
-	Windows  []wm.Window  // open windows, most recent first; empty outside i3/sway
+	Entries   []desktop.Entry // installed apps, sorted by name
+	Config    config.Config
+	Store     *store.Store // pins, tags and run history made on screen
+	Programs  []string     // executables on $PATH, sorted, for ">" commands
+	Windows   []wm.Window  // open windows, most recent first; empty outside i3/sway
+	History   *history.LaunchHistory
+	Clipboard *clipboard.ClipboardHistory
 }
 
 // Rows is the whole model. open is the group currently drilled into in
@@ -150,14 +154,44 @@ func (m Model) Rows(tab Tab, open, query string) []Item {
 			allIDs[i] = e.ID
 		}
 		frecencies := s.Frecencies(allIDs, now)
-		matched := search.FilterBoosted(entries, query, func(e desktop.Entry) int {
-			return usageBonus(frecencies[e.ID])
-		})
+		var matched []desktop.Entry
+
+		// Use fuzzy search if configured
+		if strings.TrimSpace(query) != "" && strings.TrimSpace(m.Config.SearchMode) == "fuzzy" {
+			matched = search.FuzzySearch(query, entries)
+		} else {
+			matched = search.FilterBoosted(entries, query, func(e desktop.Entry) int {
+				return usageBonus(frecencies[e.ID])
+			})
+			// Still use frecency-based ranking
+			matched = search.RankResults(query, matched, frecencies)
+		}
 		if strings.TrimSpace(query) == "" {
 			// Pins lead only the unfiltered list, then what you use most.
 			// Once you type, the best match wins: a pinned app that barely
 			// matches should not sit above the one you are spelling out.
 			matched = pinnedFirst(mostUsedFirst(matched, frecencies), s)
+			
+			// Add recent apps section above the most used apps
+			if m.History != nil {
+				recent := m.History.Recent(m.Config.HistorySize)
+				if len(recent) > 0 {
+					for _, rec := range recent {
+						// Find the desktop entry for this app
+						for _, e := range entries {
+							if e.ID == rec.App {
+								items = append(items, m.appItem(e, query))
+								break
+							}
+						}
+					}
+					items = append(items, Item{
+						Title:  "Recent Apps",
+						Detail: fmt.Sprintf("%d apps", len(recent)),
+						Kind:   KindGroup,
+					})
+				}
+			}
 		}
 		typed := strings.TrimSpace(query) != ""
 		for _, e := range matched {
@@ -325,10 +359,16 @@ func (m Model) appItem(e desktop.Entry, query string) Item {
 			if err := e.Launch(); err != nil {
 				return err
 			}
-			// The app is already running; failing to remember the launch is
-			// no reason to keep the window open and report a failure.
-			if err := m.Store.RecordLaunch(e.ID, time.Now()); err != nil {
+			now := time.Now()
+			// Record launch in store for frecency scoring
+			if err := m.Store.RecordLaunch(e.ID, now); err != nil {
 				log.Printf("apptray: saving launch history: %v", err)
+			}
+			// Also record in launch history for recent apps
+			if m.History != nil {
+				if err := m.History.Append(e.ID, e.Exec); err != nil {
+					log.Printf("apptray: saving launch history: %v", err)
+				}
 			}
 			return nil
 		},
@@ -355,17 +395,24 @@ func (m Model) groupsFor(e desktop.Entry) []string {
 // next to search.Score's numbers: a few launches this week are worth about
 // one word-start match, so use settles near-ties and never buries the app
 // you are spelling out.
-func usageBonus(frecency int) int {
-	return min(frecency/40, 25)
+func usageBonus(frecency float64) int {
+	return min(int(frecency*10), 25)
 }
 
 // mostUsedFirst orders entries by frecency, most used first. The sort is
 // stable, so apps never launched keep their alphabetical order after the
 // rest. Like pinnedFirst, it builds a new slice.
-func mostUsedFirst(entries []desktop.Entry, frecencies map[string]int) []desktop.Entry {
+func mostUsedFirst(entries []desktop.Entry, frecencies map[string]float64) []desktop.Entry {
 	out := slices.Clone(entries)
 	slices.SortStableFunc(out, func(a, b desktop.Entry) int {
-		return frecencies[b.ID] - frecencies[a.ID]
+		fa, fb := frecencies[a.ID], frecencies[b.ID]
+		if fa > fb {
+			return -1
+		}
+		if fa < fb {
+			return 1
+		}
+		return 0
 	})
 	return out
 }

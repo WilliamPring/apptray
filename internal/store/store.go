@@ -14,9 +14,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -176,42 +178,78 @@ func (s *Store) RecordLaunch(id string, now time.Time) error {
 	return s.save()
 }
 
-// Frecency scores how much id is used: each launch counts, and recent ones
-// count for more, so an app you opened twenty times last year falls behind
-// one you open every morning. 0 means never launched from apptray.
-//
-// The weights are Firefox's for its address bar: a launch in the last four
-// days is worth 100, in the last two weeks 70, the last month 50, the last
-// three months 30, and anything older 10.
-func (s *Store) Frecency(id string, now time.Time) int {
-	score := 0
-	for _, t := range s.data.Launches[id] {
-		switch age := now.Sub(time.Unix(t, 0)); {
-		case age <= 4*day:
-			score += 100
-		case age <= 14*day:
-			score += 70
-		case age <= 31*day:
-			score += 50
-		case age <= 90*day:
-			score += 30
-		default:
-			score += 10
+// Frecency scores how much id is used using the formula:
+// log(launch_count + 1) * exp(-days_since_last / 7)
+// This gives higher scores to apps that are both frequently used and recently used.
+// 0 means never launched from apptray.
+func (s *Store) Frecency(id string, now time.Time) float64 {
+	times := s.data.Launches[id]
+	if len(times) == 0 {
+		return 0
+	}
+
+	// Count launches (up to maxLaunches stored)
+	launchCount := float64(len(times))
+
+	// Find most recent launch time
+	var lastLaunch int64
+	for _, t := range times {
+		if t > lastLaunch {
+			lastLaunch = t
 		}
 	}
-	return score
+
+	// Calculate days since last launch
+	daysSinceLast := now.Sub(time.Unix(lastLaunch, 0)).Hours() / 24
+
+	// Apply formula: log(launch_count + 1) * exp(-days_since_last / 7)
+	return math.Log(launchCount + 1) * math.Exp(-daysSinceLast / 7)
 }
 
 // Frecencies computes the frecency score for every id in one pass. This is
 // faster than calling Frecency repeatedly when many apps need scores (e.g.
 // when ranking the entire app list). The result is indexed by id; apps not in
 // ids get score 0.
-func (s *Store) Frecencies(ids []string, now time.Time) map[string]int {
-	scores := make(map[string]int, len(ids))
+func (s *Store) Frecencies(ids []string, now time.Time) map[string]float64 {
+	scores := make(map[string]float64, len(ids))
 	for _, id := range ids {
 		scores[id] = s.Frecency(id, now)
 	}
 	return scores
+}
+
+// MostUsedApps returns the top n app IDs sorted by frecency, most used first.
+// Apps never launched get score 0 and are sorted alphabetically among themselves.
+func (s *Store) MostUsedApps(n int, now time.Time) []string {
+	// Collect all app IDs with their frecency scores
+	type appScore struct {
+		id      string
+		frecency float64
+	}
+	var apps []appScore
+	for id, times := range s.data.Launches {
+		if len(times) > 0 {
+			apps = append(apps, appScore{id, s.Frecency(id, now)})
+		}
+	}
+
+	// Sort by frecency (descending), then alphabetically for ties
+	slices.SortStableFunc(apps, func(a, b appScore) int {
+		if a.frecency != b.frecency {
+			if a.frecency > b.frecency {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.id, b.id)
+	})
+
+	// Take top n
+	result := make([]string, 0, n)
+	for i := 0; i < len(apps) && i < n; i++ {
+		result = append(result, apps[i].id)
+	}
+	return result
 }
 
 const day = 24 * time.Hour

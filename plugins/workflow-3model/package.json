@@ -1,0 +1,9 @@
+{
+  "name": "@apptray/workflow-3model",
+  "version": "1.0.1",
+  "description": "3-model development workflow plugin for DeepSeek Harness",
+  "main": "src/index.js",
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" }
+  }
+}

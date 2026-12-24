@@ -49,10 +49,22 @@ var friendly = map[string]string{
 
 // Config is the parsed contents of apptray.conf.
 type Config struct {
-	TabsAt string // TabsBottom (default) or TabsTop
-	// CloseOnUnfocus closes the window when you click or switch away from
-	// it, as rofi does (the default). "unfocus = stay" in [settings] turns
-	// it off.
+	ThemeName     string // theme name from [theme] name = ...
+	Layout        string // "horizontal" | "vertical"
+	Font          string
+	FontSize      int
+	Width         int
+	Height        int
+	Position      string // "top" | "bottom" | "left" | "right"
+	WindowStyle   string // "popup" | "dock" | "panel"
+	CloseOnSelect bool
+	SearchMode    string // "fuzzy" | "prefix"
+	HistorySize   int
+	ClipSize      int
+	Plugins       []string
+	Commands      map[string]string // custom power actions
+
+	TabsAt         string // TabsBottom (default) or TabsTop
 	CloseOnUnfocus bool
 	Groups         map[string][]string // group name -> desktop file IDs
 	Keys           Keys                // the rebindable shortcuts, from [keys]
@@ -67,7 +79,23 @@ type Config struct {
 
 // Default returns the config used when there is no file.
 func Default() Config {
-	return Config{TabsAt: TabsBottom, CloseOnUnfocus: false, Groups: map[string][]string{}, Keys: DefaultKeys()}
+	return Config{
+		ThemeName:     "dark",
+		Layout:        "vertical",
+		Font:          "monospace",
+		FontSize:      14,
+		WindowStyle:   "popup",
+		SearchMode:    "fuzzy",
+		HistorySize:   50,
+		ClipSize:      100,
+		Position:      "top",
+		TabsAt:        TabsBottom,
+		CloseOnSelect: true,
+		CloseOnUnfocus: false,
+		Groups:        map[string][]string{},
+		Commands:      map[string]string{},
+		Keys:          DefaultKeys(),
+	}
 }
 
 // DefaultPath returns $XDG_CONFIG_HOME/apptray/apptray.conf, falling back to
@@ -125,11 +153,11 @@ func Load(path string) (Config, error) {
 		// Split on the FIRST "=": group names may not contain one, but let's
 		// not make that a rule we enforce by accident.
 		key, value, found := strings.Cut(line, "=")
-		if !found {
-			continue
-		}
 		key = strings.TrimSpace(key)
 		value = strings.TrimSpace(value)
+		if !found && section != "plugins" {
+			continue
+		}
 
 		switch section {
 		case "settings":
@@ -147,6 +175,76 @@ func Load(path string) (Config, error) {
 				case "stay":
 					c.CloseOnUnfocus = false
 				}
+			case "theme":
+				if _, ok := LookupTheme(value); !ok {
+					warn("no theme called %q; built in: %s", value, strings.Join(ThemeNames(), ", "))
+				} else {
+					c.ThemeName = strings.ToLower(strings.TrimSpace(value))
+				}
+			case "layout":
+				if v := strings.ToLower(value); v == "horizontal" || v == "vertical" {
+					c.Layout = v
+				}
+			case "font":
+				c.Font = value
+			case "fontsize":
+				if v, err := parsePositiveInt(value); err == nil {
+					c.FontSize = v
+				}
+			case "width":
+				if v, err := parsePositiveInt(value); err == nil {
+					c.Width = v
+				}
+			case "height":
+				if v, err := parsePositiveInt(value); err == nil {
+					c.Height = v
+				}
+			case "position":
+				v := strings.ToLower(value)
+				if v == "top" || v == "bottom" || v == "left" || v == "right" {
+					c.Position = v
+				}
+			case "windowstyle":
+				v := strings.ToLower(value)
+				if v == "popup" || v == "dock" || v == "panel" {
+					c.WindowStyle = v
+				}
+			case "closeonselect":
+				switch strings.ToLower(value) {
+				case "true", "yes", "on":
+					c.CloseOnSelect = true
+				case "false", "no", "off":
+					c.CloseOnSelect = false
+				}
+			case "searchmode":
+				v := strings.ToLower(value)
+				if v == "fuzzy" || v == "prefix" {
+					c.SearchMode = v
+				}
+			case "historysize":
+				if v, err := parsePositiveInt(value); err == nil {
+					c.HistorySize = v
+				}
+			case "clipsize":
+				if v, err := parsePositiveInt(value); err == nil {
+					c.ClipSize = v
+				}
+			}
+		case "plugins":
+			// Lines without "=" put the whole line in key
+			line := key
+			if !found {
+				line = key
+			}
+			for _, plugin := range strings.Split(line, ";") {
+				plugin = strings.TrimSpace(plugin)
+				if plugin != "" {
+					c.Plugins = append(c.Plugins, plugin)
+				}
+			}
+		case "commands":
+			if value != "" {
+				c.Commands[key] = value
 			}
 		case "groups":
 			if ids := splitIDs(value); key != "" && len(ids) > 0 {
@@ -188,7 +286,11 @@ func Load(path string) (Config, error) {
 	if err := scanner.Err(); err != nil {
 		return Config{}, err
 	}
-	base, _ := LookupTheme(themeName)
+	// Sync theme name from [theme] section if set
+	if themeName != "default" {
+		c.ThemeName = themeName
+	}
+	base, _ := LookupTheme(c.ThemeName)
 	c.Theme = base.over(themeOver)
 
 	if c.Keys.Pin == c.Keys.Tag {
@@ -255,3 +357,131 @@ func stripComment(line string) string {
 }
 
 func isSpace(b byte) bool { return b == ' ' || b == '\t' }
+
+func parsePositiveInt(s string) (int, error) {
+	var n int
+	if _, err := fmt.Sscanf(s, "%d", &n); err != nil {
+		return 0, err
+	}
+	if n <= 0 {
+		return 0, fmt.Errorf("want positive integer")
+	}
+	return n, nil
+}
+
+// Save writes the config back to path.
+func Save(path string, c Config) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	var buf strings.Builder
+	writeSection(&buf, "settings")
+	if c.ThemeName != "" {
+		fmt.Fprintf(&buf, "theme = %s\n", c.ThemeName)
+	}
+	if c.Layout != "" {
+		fmt.Fprintf(&buf, "layout = %s\n", c.Layout)
+	}
+	if c.Font != "" {
+		fmt.Fprintf(&buf, "font = %s\n", c.Font)
+	}
+	if c.FontSize > 0 {
+		fmt.Fprintf(&buf, "fontsize = %d\n", c.FontSize)
+	}
+	if c.Width > 0 {
+		fmt.Fprintf(&buf, "width = %d\n", c.Width)
+	}
+	if c.Height > 0 {
+		fmt.Fprintf(&buf, "height = %d\n", c.Height)
+	}
+	if c.Position != "" {
+		fmt.Fprintf(&buf, "position = %s\n", c.Position)
+	}
+	if c.WindowStyle != "" {
+		fmt.Fprintf(&buf, "windowstyle = %s\n", c.WindowStyle)
+	}
+	if c.CloseOnSelect {
+		fmt.Fprintf(&buf, "closeonselect = true\n")
+	} else {
+		fmt.Fprintf(&buf, "closeonselect = false\n")
+	}
+	if c.SearchMode != "" {
+		fmt.Fprintf(&buf, "searchmode = %s\n", c.SearchMode)
+	}
+	if c.HistorySize > 0 {
+		fmt.Fprintf(&buf, "historysize = %d\n", c.HistorySize)
+	}
+	if c.ClipSize > 0 {
+		fmt.Fprintf(&buf, "clipsize = %d\n", c.ClipSize)
+	}
+	if c.TabsAt != "" {
+		fmt.Fprintf(&buf, "tabs = %s\n", c.TabsAt)
+	}
+	if c.CloseOnUnfocus {
+		fmt.Fprintf(&buf, "unfocus = close\n")
+	} else {
+		fmt.Fprintf(&buf, "unfocus = stay\n")
+	}
+	writeSection(&buf, "groups")
+	for name, ids := range c.Groups {
+		fmt.Fprintf(&buf, "%s = %s\n", name, strings.Join(ids, "; "))
+	}
+	writeSection(&buf, "theme")
+	fmt.Fprintf(&buf, "name = %s\n", c.ThemeName)
+	writeSection(&buf, "keys")
+	fmt.Fprintf(&buf, "pin = %s\n", c.Keys.Pin)
+	fmt.Fprintf(&buf, "tag = %s\n", c.Keys.Tag)
+	writeSection(&buf, "plugins")
+	if len(c.Plugins) > 0 {
+		fmt.Fprintf(&buf, "%s\n", strings.Join(c.Plugins, "; "))
+	}
+	writeSection(&buf, "commands")
+	for name, cmd := range c.Commands {
+		fmt.Fprintf(&buf, "%s = %s\n", name, cmd)
+	}
+	return os.WriteFile(path, []byte(buf.String()), 0o600)
+}
+
+func writeSection(buf *strings.Builder, name string) {
+	if buf.Len() > 0 {
+		buf.WriteString("\n")
+	}
+	fmt.Fprintf(buf, "[%s]\n", name)
+}
+
+// Validate checks the config and returns any issues as warnings.
+func Validate(c Config) []string {
+	var warnings []string
+	if _, ok := LookupTheme(c.ThemeName); !ok {
+		warnings = append(warnings, fmt.Sprintf("unknown theme %q; want one of: %s", c.ThemeName, strings.Join(ThemeNames(), ", ")))
+	}
+	if c.Layout != "" && c.Layout != "horizontal" && c.Layout != "vertical" {
+		warnings = append(warnings, fmt.Sprintf("invalid layout %q; want horizontal or vertical", c.Layout))
+	}
+	if c.FontSize < 0 {
+		warnings = append(warnings, "fontsize must be non-negative")
+	}
+	if c.Width < 0 {
+		warnings = append(warnings, "width must be non-negative")
+	}
+	if c.Height < 0 {
+		warnings = append(warnings, "height must be non-negative")
+	}
+	if c.Position != "" && c.Position != "top" && c.Position != "bottom" && c.Position != "left" && c.Position != "right" {
+		warnings = append(warnings, fmt.Sprintf("invalid position %q; want top, bottom, left, or right", c.Position))
+	}
+	if c.WindowStyle != "" && c.WindowStyle != "popup" && c.WindowStyle != "dock" && c.WindowStyle != "panel" {
+		warnings = append(warnings, fmt.Sprintf("invalid windowstyle %q; want popup, dock, or panel", c.WindowStyle))
+	}
+	if c.SearchMode != "" && c.SearchMode != "fuzzy" && c.SearchMode != "prefix" {
+		warnings = append(warnings, fmt.Sprintf("invalid searchmode %q; want fuzzy or prefix", c.SearchMode))
+	}
+	if c.HistorySize < 0 {
+		warnings = append(warnings, "historysize must be non-negative")
+	}
+	if c.ClipSize < 0 {
+		warnings = append(warnings, "clipsize must be non-negative")
+	}
+	return warnings
+}

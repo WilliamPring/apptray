@@ -1,0 +1,30 @@
+- id: workflow-3model
+  applyTo:
+    - platform: host
+      provider: agents
+  methods:
+    - name: workflow
+      description: "3-model development workflow: plan (Turbo Fusion), implement (Qwen3-Coder), review (Turbo Fusion), fix (Qwen3-Coder). Handles approval gates, diff review, and iterative fixes."
+      parameters:
+        type: object
+        required: [task]
+        properties:
+          task:
+            type: string
+            description: "Detailed task description including features to implement, constraints, and acceptance criteria"
+          repo:
+            type: string
+            description: "Repository root directory (defaults to session workspace)"
+          plan_first:
+            type: boolean
+            default: true
+            description: "Generate implementation plan before starting (requires human approval)"
+          review_threshold:
+            type: integer
+            default: 10
+            description: "Minimum review findings before requesting fix cycle"
+          max_fix_cycles:
+            type: integer
+            default: 3
+            description: "Maximum iterative fix cycles before reporting"
+      handler: "@apptray/workflow-3model:workflow"

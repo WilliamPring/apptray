@@ -4,10 +4,13 @@ import (
 	"flag"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 
+	"apptray/internal/clipboard"
 	"apptray/internal/config"
 	"apptray/internal/desktop"
+	"apptray/internal/history"
 	"apptray/internal/launcher"
 	"apptray/internal/single"
 	"apptray/internal/spawn"
@@ -67,6 +70,22 @@ func main() {
 		log.Fatalf("reading saved pins and tags: %v", err)
 	}
 
+	// Launch history for recent apps feature
+	home, err := os.UserHomeDir()
+	if err != nil {
+		log.Fatalf("getting home directory: %v", err)
+	}
+	histPath := filepath.Join(home, ".config", "apptray", "launch_history.json")
+	hist, err := history.NewLaunchHistory(histPath)
+	if err != nil {
+		log.Printf("apptray: loading launch history: %v (using empty)", err)
+		hist = &history.LaunchHistory{Records: []history.LaunchRecord{}}
+	}
+
+	// Clipboard history for >clipboard command
+	clipPath := filepath.Join(home, ".config", "apptray", "clipboard_history.json")
+	clip := clipboard.NewClipboardHistory(clipPath)
+
 	entries, err := desktop.Scan(desktop.DefaultDirs())
 	if err != nil {
 		log.Fatal(err)
@@ -97,7 +116,7 @@ func main() {
 		}
 	}
 
-	res := ui.Run(launcher.Model{Entries: entries, Config: cfg, Store: st, Programs: programs, Windows: windows}, tab, query, requests)
+	res := ui.Run(launcher.Model{Entries: entries, Config: cfg, Store: st, Programs: programs, Windows: windows, History: hist, Clipboard: clip}, tab, query, requests)
 
 	if fullscreen && res.RestoreFullscreen(game) {
 		// Fails harmlessly if you closed the game from apptray.

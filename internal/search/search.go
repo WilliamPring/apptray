@@ -197,3 +197,50 @@ func program(execLine string) string {
 	}
 	return filepath.Base(argv[0])
 }
+
+// FuzzySearch performs fuzzy search on the entries using FuzzyScore.
+// Matches in two tiers like the original search:
+//   - Tier 0: fuzzy match on the app's Name
+//   - Tier 1: substring match on descriptions (generic name, keywords, categories, program name)
+// Returns entries sorted by tier then score, with alphabetical tiebreak.
+func FuzzySearch(query string, entries []desktop.Entry) []desktop.Entry {
+	if strings.TrimSpace(query) == "" {
+		return entries
+	}
+
+	type hit struct {
+		entry desktop.Entry
+		tier  int // 0: name matched, 1: description matched
+		score int
+	}
+
+	queryLower := strings.ToLower(strings.TrimSpace(query))
+	var hits []hit
+
+	for _, e := range entries {
+		// Tier 0: fuzzy match on name
+		if score, _ := FuzzyScore(queryLower, e.NameLower); score > 0 {
+			hits = append(hits, hit{e, 0, score})
+		} else if describedBy(e, query) {
+			// Tier 1: description match (same as original search)
+			hits = append(hits, hit{e, 1, 0})
+		}
+	}
+
+	// Sort by tier (lower is better), then score (higher is better), then name
+	slices.SortStableFunc(hits, func(a, b hit) int {
+		if a.tier != b.tier {
+			return a.tier - b.tier
+		}
+		if a.score != b.score {
+			return b.score - a.score
+		}
+		return strings.Compare(a.entry.NameLower, b.entry.NameLower)
+	})
+
+	out := make([]desktop.Entry, len(hits))
+	for i, h := range hits {
+		out[i] = h.entry
+	}
+	return out
+}
