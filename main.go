@@ -2,6 +2,7 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -19,10 +20,19 @@ import (
 	"apptray/internal/wm"
 )
 
+const version = "1.0.0"
+
 func main() {
+	versionFlag := flag.Bool("version", false, "print version and exit")
 	mode := flag.String("mode", "search", "start in: search, windows, browse, or run (Search with > typed)")
 	themeName := flag.String("theme", "", "try a built-in theme, ignoring [theme] in the config: "+strings.Join(config.ThemeNames(), ", "))
 	flag.Parse()
+
+	// Print version and exit if -version flag is set
+	if *versionFlag {
+		fmt.Printf("apptray version %s\n", version)
+		os.Exit(0)
+	}
 
 	// A typo'd -mode silently opening Search is worse than an error.
 	tab, query, ok := launcher.ParseMode(*mode)

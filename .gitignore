@@ -5,3 +5,19 @@
 # Scratch output and macOS folder metadata.
 /out.txt
 .DS_Store
+
+# Go build cache and temp files
+/pkg/
+*.o
+*.a
+*.exe
+*.dll
+*.so
+*.dylib
+bin/
+bin-*
+*.test
+coverage.*
+*.prof
+*.out
+tmp/
