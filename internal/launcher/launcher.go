@@ -166,13 +166,43 @@ func (m Model) Rows(tab Tab, open, query string) []Item {
 			// Still use frecency-based ranking
 			matched = search.RankResults(query, matched, frecencies)
 		}
-		if strings.TrimSpace(query) == "" {
-			// Pins lead only the unfiltered list, then what you use most.
-			// Once you type, the best match wins: a pinned app that barely
-			// matches should not sit above the one you are spelling out.
+		
+		typed := strings.TrimSpace(query) != ""
+		
+		if typed {
+			// When searching: best match first
+			for _, e := range matched {
+				// Typing an app that is already open most likely means "take me
+				// there", so its windows go right above it: Enter switches, and
+				// Down, Enter opens another.
+				for _, w := range m.Windows {
+					if e.OwnsWindow(w.Class) {
+						items = append(items, m.windowItem(w))
+					}
+				}
+				items = append(items, m.appItem(e, query))
+			}
+			// Whatever you typed can also be run as a command. Last, so it never
+			// takes Enter from an app that matched; alone when nothing did, so
+			// typing a command and pressing Enter just works, as in dmenu.
+			if line := strings.TrimSpace(query); line != "" {
+				items = append(items, m.commandItem(line))
+			}
+		} else {
+			// No query: Pins first, then recent, then most used, then rest
 			matched = pinnedFirst(mostUsedFirst(matched, frecencies), s)
 			
-			// Add recent apps section above the most used apps
+			// Add pinned apps first
+			pinnedCount := 0
+			for _, e := range matched {
+				if !s.Pinned(e.ID) {
+					break
+				}
+				pinnedCount++
+				items = append(items, m.appItem(e, query))
+			}
+			
+			// Add recent apps section after pinned
 			if m.History != nil {
 				recent := m.History.Recent(m.Config.HistorySize)
 				if len(recent) > 0 {
@@ -192,27 +222,11 @@ func (m Model) Rows(tab Tab, open, query string) []Item {
 					})
 				}
 			}
-		}
-		typed := strings.TrimSpace(query) != ""
-		for _, e := range matched {
-			// Typing an app that is already open most likely means "take me
-			// there", so its windows go right above it: Enter switches, and
-			// Down, Enter opens another. Only once you type: the empty list
-			// is your apps, and window switching proper is the Windows tab.
-			if typed {
-				for _, w := range m.Windows {
-					if e.OwnsWindow(w.Class) {
-						items = append(items, m.windowItem(w))
-					}
-				}
+			
+			// Add remaining apps (non-pinned)
+			for i := pinnedCount; i < len(matched); i++ {
+				items = append(items, m.appItem(matched[i], query))
 			}
-			items = append(items, m.appItem(e, query))
-		}
-		// Whatever you typed can also be run as a command. Last, so it never
-		// takes Enter from an app that matched; alone when nothing did, so
-		// typing a command and pressing Enter just works, as in dmenu.
-		if line := strings.TrimSpace(query); line != "" {
-			items = append(items, m.commandItem(line))
 		}
 
 	case tab == TabWindows:
