@@ -82,14 +82,38 @@ func (m Model) windowItem(w wm.Window) Item {
 	return item
 }
 
-// appFor is the installed app whose windows carry class, if any.
+// appFor is the installed app whose windows carry class, if any: the first,
+// in name order, that OwnsWindow says so of. Remembered per class when m is
+// Prepared.
 func (m Model) appFor(class string) (desktop.Entry, bool) {
-	for _, e := range m.Entries {
-		if e.OwnsWindow(class) {
-			return e, true
+	if m.classes != nil {
+		if i, ok := m.classes.app[class]; ok {
+			if i < 0 {
+				return desktop.Entry{}, false
+			}
+			return m.Entries[i], true
 		}
 	}
-	return desktop.Entry{}, false
+	i := slices.IndexFunc(m.Entries, func(e desktop.Entry) bool { return e.OwnsWindow(class) })
+	if m.classes != nil {
+		m.classes.app[class] = i
+	}
+	if i < 0 {
+		return desktop.Entry{}, false
+	}
+	return m.Entries[i], true
+}
+
+// windowsByApp groups the open windows by the app they belong to (its ID),
+// keeping their recency order. Windows of no installed app are left out.
+func (m Model) windowsByApp() map[string][]wm.Window {
+	byApp := map[string][]wm.Window{}
+	for _, w := range m.Windows {
+		if app, ok := m.appFor(w.Class); ok {
+			byApp[app.ID] = append(byApp[app.ID], w)
+		}
+	}
+	return byApp
 }
 
 // trimTitle drops a trailing " - App" from a window title, the way most apps

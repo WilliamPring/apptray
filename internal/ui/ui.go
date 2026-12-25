@@ -92,9 +92,21 @@ type row struct {
 	tile    *canvas.Rectangle // a window's app: a coloured square, until icons
 	initial *canvas.Text
 	title   *widget.RichText // rich: the name, then the detail lighter
+	sub     *widget.RichText // the subtitle, kept and refilled: rows are refilled at every key
 	right   *fyne.Container  // the subtitle, or a window's badges
+	left    *fyne.Container  // the number and the mark
 	box     *fyne.Container
 	onTap   func()
+	shows   rowKey // what the row shows now: set skips a refill that changes nothing
+}
+
+// rowKey is everything about an item that changes how its row looks.
+type rowKey struct {
+	number, title, detail, subtitle string
+	kind                            launcher.Kind
+	pinned, urgent, current, folder bool
+	confirm                         bool
+	count                           int
 }
 
 func newRow() *row {
@@ -104,6 +116,7 @@ func newRow() *row {
 		tile:    canvas.NewRectangle(color.Transparent),
 		initial: canvas.NewText("", color.White),
 		title:   widget.NewRichText(),
+		sub:     widget.NewRichText(),
 		right:   container.NewHBox(),
 	}
 	r.num.TextSize = theme.TextSize() * 0.8
@@ -121,8 +134,8 @@ func newRow() *row {
 	markColumn := container.New(fixedWidth(2*theme.TextSize()),
 		r.mark,
 		container.NewCenter(container.NewGridWrap(fyne.NewSize(tileSize, tileSize), container.NewStack(r.tile, container.NewCenter(r.initial)))))
-	left := container.NewHBox(container.New(fixedWidth(theme.TextSize()), r.num), markColumn)
-	r.box = container.NewBorder(nil, nil, left, r.right, r.title)
+	r.left = container.NewHBox(container.New(fixedWidth(theme.TextSize()), r.num), markColumn)
+	r.box = container.NewBorder(nil, nil, r.left, r.right, r.title)
 	r.ExtendBaseWidget(r)
 	return r
 }
@@ -131,7 +144,18 @@ func newRow() *row {
 // from its children's sizes when it is laid out, not when a label's text
 // changes, so it is refreshed here; without that, a recycled row keeps the
 // layout of its previous text and the right-hand side is cut off.
+//
+// A row that already shows item is left alone. Refilling one is far from
+// free: Fyne lays its text out again (shaping it, to find where to cut it
+// short with "…"), and the list refills every visible row at every key
+// and every move of the selection, when most of them have not changed.
 func (r *row) set(item launcher.Item, number string) {
+	key := rowKey{number, item.Title, item.Detail, item.Subtitle, item.Kind,
+		item.Pinned, item.Urgent, item.Current, item.Folder != "", item.Confirm != "", item.Count}
+	if key == r.shows {
+		return
+	}
+	r.shows = key
 	muted := theme.Color(theme.ColorNamePlaceHolder)
 	r.num.Text, r.num.Color = number, muted
 	r.num.Refresh()
@@ -145,16 +169,7 @@ func (r *row) set(item launcher.Item, number string) {
 	r.tile.Refresh()
 	r.initial.Refresh()
 
-	style := widget.RichTextStyleInline
-	if item.Kind == launcher.KindWindow {
-		style = widget.RichTextStyleStrong // the app is what you look for; the title second
-	}
-	r.title.Segments = []widget.RichTextSegment{&widget.TextSegment{Text: item.Title, Style: style}}
-	if item.Detail != "" {
-		r.title.Segments = append(r.title.Segments, &widget.TextSegment{Text: "  " + item.Detail, Style: dimStyle})
-	}
-	r.title.Refresh()
-
+	// The right-hand side first: what is left of the row is the title's.
 	r.right.Objects = nil
 	if item.Kind == launcher.KindWindow {
 		if item.Urgent {
@@ -169,9 +184,31 @@ func (r *row) set(item launcher.Item, number string) {
 		}
 		r.right.Add(badge(item.Subtitle, theme.Color(theme.ColorNameInputBackground), muted, false))
 	} else {
-		sub := widget.NewRichText(&widget.TextSegment{Text: subtitle(item), Style: dimStyle})
-		r.right.Add(sub)
+		r.sub.Segments = []widget.RichTextSegment{&widget.TextSegment{Text: subtitle(item), Style: dimStyle}}
+		r.sub.Refresh()
+		r.right.Add(r.sub)
 	}
+
+	style := widget.RichTextStyleInline
+	if item.Kind == launcher.KindWindow {
+		style = widget.RichTextStyleStrong // the app is what you look for; the title second
+	}
+	detail := ""
+	r.title.Segments = []widget.RichTextSegment{&widget.TextSegment{Text: item.Title, Style: style}}
+	if item.Detail != "" {
+		detail = "  " + item.Detail
+		r.title.Segments = append(r.title.Segments, &widget.TextSegment{Text: detail, Style: dimStyle})
+	}
+	// A long name gives way, not the badges: cut short with "…". But only
+	// when it has to: Fyne works out where to cut by shaping the text
+	// afresh each time, the slowest part of refilling a row, while
+	// measuring it, to see that it fits, comes from Fyne's cache.
+	r.title.Truncation = fyne.TextTruncateEllipsis
+	if r.fits(item.Title, style.TextStyle, detail) {
+		r.title.Truncation = fyne.TextTruncateOff
+	}
+	r.title.Refresh()
+
 	r.right.Refresh()
 	r.box.Refresh()
 }
@@ -213,6 +250,36 @@ func initial(name string) string {
 		return strings.ToUpper(string(c))
 	}
 	return ""
+}
+
+// fits reports whether the title and detail fit beside the right-hand side
+// as it is now, with a letter to spare. Before the row has been laid out it
+// has no width, and nothing fits.
+func (r *row) fits(title string, style fyne.TextStyle, detail string) bool {
+	w := r.Size().Width
+	if w <= 0 {
+		return false
+	}
+	size := theme.TextSize()
+	room := w - r.left.MinSize().Width - r.right.MinSize().Width - 2*theme.Padding() - 2*theme.InnerPadding()
+	need := fyne.MeasureText(title, size, style).Width + size
+	if detail != "" {
+		need += fyne.MeasureText(detail, size, fyne.TextStyle{}).Width
+	}
+	return need <= room
+}
+
+// Resize lets a narrower row cut its title short again: whether it fits
+// was worked out for the old width.
+func (r *row) Resize(size fyne.Size) {
+	if size.Width < r.Size().Width && r.title.Truncation == fyne.TextTruncateOff {
+		r.title.Truncation = fyne.TextTruncateEllipsis
+		r.title.Refresh()
+	}
+	if size.Width != r.Size().Width {
+		r.shows = rowKey{} // refill at the next set, to decide again
+	}
+	r.BaseWidget.Resize(size)
 }
 
 func (r *row) CreateRenderer() fyne.WidgetRenderer {
@@ -276,17 +343,42 @@ func (r Result) RestoreFullscreen(game wm.Window) bool {
 // visibleRows is how many rows the window is sized to show.
 const visibleRows = 9
 
-// Run opens the launcher window on startTab, with startQuery already typed
-// into the search box, and blocks until it is closed. requests carries the
-// -mode of each apptray started while this one is open (see view.request);
-// a nil channel never delivers. It returns how the launcher was left.
-func Run(m launcher.Model, startTab launcher.Tab, startQuery string, requests <-chan string) Result {
+// Launcher is the GUI toolkit started and the window made, not yet shown.
+type Launcher struct {
+	app    fyne.App
+	window fyne.Window
+	// OnShown, if set, runs once the window is up and has the keyboard.
+	OnShown func()
+}
+
+// New starts the GUI toolkit and makes the window, hidden. This is most of
+// what it costs to open a window (connecting to the X server, reading the
+// monitors and the keyboard map), and none of it needs the apps or the open
+// windows, so main does it while those are still being read.
+//
+// It must run on the main goroutine, as must Run.
+func New(th config.Theme) *Launcher {
 	a := app.New()
-	a.Settings().SetTheme(newTheme(m.Config.Theme))
+	a.Settings().SetTheme(newTheme(th))
 	// The title becomes the window's X11 class too (see wm.Self), which the
 	// i3 rule matches on: keep it wm.Self.
-	w := a.NewWindow(wm.Self)
+	return &Launcher{app: a, window: a.NewWindow(wm.Self)}
+}
+
+// Run shows the launcher on startTab, with startQuery already typed into
+// the search box, and blocks until it is closed. requests carries the -mode
+// of each apptray started while this one is open (see view.request); a nil
+// channel never delivers. It returns how the launcher was left.
+func (l *Launcher) Run(m launcher.Model, startTab launcher.Tab, startQuery string, requests <-chan string) Result {
+	a, w := l.app, l.window
 	v := build(w, m, startTab, startQuery)
+	shown := false
+	a.Lifecycle().SetOnEnteredForeground(func() {
+		if !shown && l.OnShown != nil {
+			l.OnShown()
+		}
+		shown = true
+	})
 	if m.Config.CloseOnUnfocus {
 		// Clicking or switching away closes the launcher, as rofi does:
 		// the moment you look elsewhere you have changed your mind.
@@ -307,6 +399,7 @@ func Run(m launcher.Model, startTab launcher.Tab, startQuery string, requests <-
 type view struct {
 	input   *searchEntry // holds the focus and receives every key
 	list    *widget.List
+	crumb   *widget.RichText // where you are, the row count, and any message
 	content fyne.CanvasObject
 	// request handles another apptray key pressed while this one is open:
 	// it switches to that -mode, or closes if it shows that mode already.
@@ -330,6 +423,7 @@ func (v view) heightFor(n int) float32 {
 // startTab and startQuery are where it opens: -mode windows, or -mode run
 // (Search with ">" typed).
 func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery string) view {
+	m = m.Prepared() // rows are rebuilt at every key: work out what can be once
 	cfg, st := m.Config, m.Store
 	// The whole window is derived from these. Every key handler changes one
 	// of them and then calls refresh.
@@ -338,8 +432,10 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 	query := "" // the entry's text
 	var rows []launcher.Item
 	selected := 0
+	listSelected := -1         // the row the List itself has selected; -1 none
 	var tagging *launcher.Item // the app being tagged; nil when not tagging
 	confirm := -1              // a careful window's row, after one Shift+Delete
+	confirmRun := -1           // a row that asks twice (Reboot), after one Enter
 	status := ""               // a one-off message: "Pinned Firefox", an error
 	result := &Result{}        // how the launcher was left, for Run to return
 	if n := len(cfg.Warnings); n > 0 {
@@ -356,7 +452,8 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 		buttons  []*tabButton
 	)
 	input := newSearchEntry()
-	breadcrumb := widget.NewRichText() // rich, so the count can be lighter
+	breadcrumb := widget.NewRichText()     // rich, so the count can be lighter
+	var crumbOnly []widget.RichTextSegment // the breadcrumb without the status
 	breadcrumb.Truncation = fyne.TextTruncateEllipsis
 	hint := widget.NewRichText() // the key reminder, in the same lighter text as the counts
 	setHint := func(text string) {
@@ -386,7 +483,7 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 		},
 	)
 	list.OnSelected = func(i widget.ListItemID) {
-		selected = i
+		selected, listSelected = i, i
 		// A click on the list gives it the keyboard focus, and a focused list
 		// keeps every key, Esc included, from the search box. Take it back.
 		w.Canvas().Focus(input)
@@ -399,13 +496,18 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 		} else {
 			rows = m.Rows(tab, open, query)
 		}
-		list.UnselectAll()
-		list.Refresh()
-
+		// Back to the first row, with one refill of the list, not three:
+		// Select refills it itself (and scrolls), but does nothing at all
+		// for the row already selected, so that case refills here.
 		selected = 0
-		confirm = -1
+		confirm, confirmRun = -1, -1
+		if len(rows) > 0 && listSelected != 0 {
+			list.Select(0)
+		} else {
+			list.ScrollToTop()
+			list.Refresh()
+		}
 		if len(rows) > 0 {
-			list.Select(0) // also scrolls the row into view
 			empty.Hide()
 		} else {
 			empty.Segments = []widget.RichTextSegment{&widget.TextSegment{Text: m.Empty(tab, open, query), Style: dimStyle}}
@@ -442,9 +544,12 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 				}
 			}
 			setHint("Enter switch · Ctrl+Enter bring here · " + next + urgent + " · Shift+Del close") // the row numbers show Ctrl+1–9
+		case tab == launcher.TabPower:
+			setHint("Enter run · log out, reboot and shut down ask twice · Esc close")
 		default:
 			setHint(fmt.Sprintf("Enter open · %s pin · %s tag · > run a command · Tab next tab", cfg.Keys.Pin, cfg.Keys.Tag))
 		}
+		crumbOnly = slices.Clip(segments)
 		if status != "" {
 			segments = append(segments,
 				&widget.TextSegment{Text: "  ·  ", Style: dimStyle},
@@ -522,7 +627,14 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 		}
 		i := min(max(selected+delta, 0), len(rows)-1)
 		selected = i
-		confirm = -1
+		if confirm >= 0 || confirmRun >= 0 {
+			// The question ("Enter again to reboot") was about the row
+			// just left: take it off the screen as well as forgetting it.
+			confirm, confirmRun = -1, -1
+			status = ""
+			breadcrumb.Segments = crumbOnly
+			breadcrumb.Refresh()
+		}
 		list.Select(i)
 	}
 
@@ -564,6 +676,14 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 			open = item.Folder
 			setQuery("") // the query picked the group; inside it, start fresh
 		case item.Run != nil:
+			// Reboot and the like: the first Enter only says what the
+			// second will do. Moving, typing or another tab forgets it.
+			if item.Confirm != "" && confirmRun != selected {
+				status = item.Confirm
+				refreshKeep()
+				confirmRun = selected
+				return
+			}
 			run := item.Run
 			if inTerminal && item.Terminal != nil {
 				run = item.Terminal
@@ -576,9 +696,13 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 				refresh()
 				return
 			}
-			if item.Kind == launcher.KindWindow {
+			switch item.Kind {
+			case launcher.KindWindow:
 				result.Window, result.Workspace = item.Window, item.Workspace
-			} else {
+			case launcher.KindPower:
+				// Nothing opens here: a fullscreen game goes back to
+				// fullscreen, for when you unlock or wake up.
+			default:
 				result.Here = true // an app or a command: it opens where you are
 			}
 			w.Close() // the launcher's job is done; get out of the way
@@ -857,7 +981,7 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 	}
 
 	setQuery(startQuery)
-	return view{input: input, list: list, content: content, request: request, result: result}
+	return view{input: input, list: list, crumb: breadcrumb, content: content, request: request, result: result}
 }
 
 // placeholder is the search box's hint while it is empty.
@@ -869,6 +993,8 @@ func placeholder(tab launcher.Tab, open string) string {
 		return "Search " + open + "..."
 	case tab == launcher.TabBrowse:
 		return "Find a group..."
+	case tab == launcher.TabPower:
+		return "Lock, suspend, log out, reboot, shut down..."
 	}
 	return "Search windows and apps, or type > to run a command"
 }
@@ -901,6 +1027,8 @@ func mark(item launcher.Item) (string, color.Color) {
 		return "★", theme.Color(theme.ColorNamePrimary)
 	case item.Kind == launcher.KindCommand:
 		return "›", theme.Color(theme.ColorNamePlaceHolder)
+	case item.Confirm != "":
+		return "!", theme.Color(theme.ColorNamePlaceHolder) // asks twice
 	}
 	return "", color.Transparent
 }

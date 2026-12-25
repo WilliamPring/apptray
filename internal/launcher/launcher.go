@@ -13,8 +13,9 @@ import (
 	"apptray/internal/clipboard"
 	"apptray/internal/config"
 	"apptray/internal/desktop"
-	"apptray/internal/history"
+	"apptray/internal/power"
 	"apptray/internal/search"
+	"apptray/internal/spawn"
 	"apptray/internal/store"
 	"apptray/internal/wm"
 )
@@ -29,6 +30,7 @@ const (
 	KindWindow              // an open window: Enter switches to it
 	KindCommand             // a command line: Enter runs it
 	KindGroup               // a group in Browse, or one to tag into
+	KindPower               // lock, suspend, reboot...: Enter runs it
 )
 
 // Item is one row in the list, whatever mode produced it.
@@ -45,6 +47,10 @@ type Item struct {
 	Run      func() error // non-nil: Enter performs this
 	Terminal func() error // non-nil: Shift+Enter performs this (a command, in a terminal)
 	Kind     Kind
+	// Confirm, when set, is what the first Enter says instead of running:
+	// "Enter again to reboot". Only the second Enter runs. For the power
+	// actions that end your session.
+	Confirm string
 
 	// Apps only. ID is what pinning and tagging act on, so a row without one
 	// (a category, a power action) simply cannot be pinned or tagged.
@@ -72,10 +78,11 @@ const (
 	TabSearch Tab = iota
 	TabWindows
 	TabBrowse
+	TabPower // lock, suspend, log out, reboot, shut down: last, out of the way
 )
 
 // TabNames is indexed by Tab.
-var TabNames = []string{"Search", "Windows", "Browse"}
+var TabNames = []string{"Search", "Windows", "Browse", "Power"}
 
 // TabCount returns how many tabs there are.
 func TabCount() int { return len(TabNames) }
@@ -94,6 +101,7 @@ func IsCommand(query string) bool { return strings.HasPrefix(query, CommandPrefi
 //	windows           -> Windows
 //	browse/categories -> Browse ("categories" is the old name)
 //	run               -> Search, with ">" typed: the command runner
+//	power             -> Power
 //
 // ok is false for anything else.
 func ParseMode(s string) (tab Tab, query string, ok bool) {
@@ -106,6 +114,8 @@ func ParseMode(s string) (tab Tab, query string, ok bool) {
 		return TabBrowse, "", true
 	case "run":
 		return TabSearch, CommandPrefix, true
+	case "power":
+		return TabPower, "", true
 	}
 	return TabSearch, "", false
 }
@@ -113,13 +123,32 @@ func ParseMode(s string) (tab Tab, query string, ok bool) {
 // Model is everything the rows are made from. Its zero value is not usable:
 // Store must be set (store.Memory() will do).
 type Model struct {
-	Entries   []desktop.Entry // installed apps, sorted by name
-	Config    config.Config
-	Store     *store.Store // pins, tags and run history made on screen
-	Programs  []string     // executables on $PATH, sorted, for ">" commands
-	Windows   []wm.Window  // open windows, most recent first; empty outside i3/sway
-	History   *history.LaunchHistory
+	Entries []desktop.Entry // installed apps, sorted by name
+	Config  config.Config
+	Store   *store.Store // pins, tags and run history made on screen
+	// Programs returns the executables on $PATH, sorted, for ">" commands.
+	// A function, so that listing them (thousands of files) can happen in
+	// the background and only ">" ever waits for it. nil means none.
+	Programs  func() []string
+	Windows   []wm.Window    // open windows, most recent first; empty outside i3/sway
+	Power     []power.Action // lock, reboot...: the Power tab, and found in Search
 	Clipboard *clipboard.ClipboardHistory
+
+	// classes remembers which app owns each window class; see Prepared.
+	classes *classIndex
+}
+
+// classIndex maps a window class to the index in Entries of the app that
+// owns it, or -1 for none. Filled in as classes are asked about.
+type classIndex struct{ app map[string]int }
+
+// Prepared returns m ready for many Rows calls: which app a window belongs
+// to is worked out once per window class, not at every keystroke for every
+// window and every app. The UI uses it; a plain Model works the same, only
+// slower. Prepare again after changing Entries.
+func (m Model) Prepared() Model {
+	m.classes = &classIndex{app: map[string]int{}}
+	return m
 }
 
 // Rows is the whole model. open is the group currently drilled into in
@@ -129,12 +158,14 @@ type Model struct {
 //	TabSearch, query ">..."   -> a command to run (see runRows)
 //	TabSearch                 -> apps that match, the ones you use most
 //	                             ranked higher, each right after its open
-//	                             windows, then a last row running query as a
-//	                             command; with no query: every app, pinned,
-//	                             then most used, then the rest
+//	                             windows, then the power actions it names
+//	                             ("reboot"), then a last row running query
+//	                             as a command; with no query: every app,
+//	                             pinned, then most used, then the rest
 //	TabWindows                -> open windows, by title or app (see windowRows)
 //	TabBrowse, open == ""     -> one row per group, filtered by GROUP NAME
 //	TabBrowse, open == "Work" -> the apps in "Work", filtered by app name
+//	TabPower                  -> the power actions, filtered by name
 //
 // Rows never returns nil: "no matches" is an empty slice.
 func (m Model) Rows(tab Tab, open, query string) []Item {
@@ -145,88 +176,47 @@ func (m Model) Rows(tab Tab, open, query string) []Item {
 	case tab == TabSearch && IsCommand(query):
 		items = m.runRows(strings.TrimPrefix(query, CommandPrefix))
 
-	case tab == TabSearch:
+	case tab == TabSearch && strings.TrimSpace(query) != "":
 		now := time.Now()
-		// Compute frecency scores once, use them for both ranking and sorting.
-		// This avoids O(n log n) repeated Frecency() calls during sort.
-		allIDs := make([]string, len(entries))
-		for i, e := range entries {
-			allIDs[i] = e.ID
-		}
-		frecencies := s.Frecencies(allIDs, now)
+		// Use only settles near-ties: see usageBonus.
+		boost := func(e desktop.Entry) int { return usageBonus(s.Frecency(e.ID, now)) }
 		var matched []desktop.Entry
-
-		// Use fuzzy search if configured
-		if strings.TrimSpace(query) != "" && strings.TrimSpace(m.Config.SearchMode) == "fuzzy" {
-			matched = search.FuzzySearch(query, entries)
+		if strings.TrimSpace(m.Config.SearchMode) == "prefix" {
+			matched = search.RankResults(query, search.FilterBoosted(entries, query, boost), m.frecencies(now))
 		} else {
-			matched = search.FilterBoosted(entries, query, func(e desktop.Entry) int {
-				return usageBonus(frecencies[e.ID])
-			})
-			// Still use frecency-based ranking
-			matched = search.RankResults(query, matched, frecencies)
+			matched = search.FuzzySearch(query, entries, boost)
 		}
-		
-		typed := strings.TrimSpace(query) != ""
-		
-		if typed {
-			// When searching: best match first
-			for _, e := range matched {
-				// Typing an app that is already open most likely means "take me
-				// there", so its windows go right above it: Enter switches, and
-				// Down, Enter opens another.
-				for _, w := range m.Windows {
-					if e.OwnsWindow(w.Class) {
-						items = append(items, m.windowItem(w))
-					}
-				}
-				items = append(items, m.appItem(e, query))
+
+		// Typing an app that is already open most likely means "take me
+		// there", so its windows go right above it: Enter switches, and
+		// Down, Enter opens another.
+		windowsOf := m.windowsByApp()
+		items = make([]Item, 0, len(matched)+len(m.Windows)+2)
+		for i := range matched {
+			e := &matched[i]
+			for _, w := range windowsOf[e.ID] {
+				items = append(items, m.windowItem(w))
 			}
-			// Whatever you typed can also be run as a command. Last, so it never
-			// takes Enter from an app that matched; alone when nothing did, so
-			// typing a command and pressing Enter just works, as in dmenu.
-			if line := strings.TrimSpace(query); line != "" {
-				items = append(items, m.commandItem(line))
+			items = append(items, m.appItem(e, query))
+		}
+		// Power actions you name: "reboot", "lock", "power". After the apps,
+		// so they never take Enter from one.
+		for _, a := range m.Power {
+			if namesPower(a, query) {
+				items = append(items, powerItem(a))
 			}
-		} else {
-			// No query: Pins first, then recent, then most used, then rest
-			matched = pinnedFirst(mostUsedFirst(matched, frecencies), s)
-			
-			// Add pinned apps first
-			pinnedCount := 0
-			for _, e := range matched {
-				if !s.Pinned(e.ID) {
-					break
-				}
-				pinnedCount++
-				items = append(items, m.appItem(e, query))
-			}
-			
-			// Add recent apps section after pinned
-			if m.History != nil {
-				recent := m.History.Recent(m.Config.HistorySize)
-				if len(recent) > 0 {
-					for _, rec := range recent {
-						// Find the desktop entry for this app
-						for _, e := range entries {
-							if e.ID == rec.App {
-								items = append(items, m.appItem(e, query))
-								break
-							}
-						}
-					}
-					items = append(items, Item{
-						Title:  "Recent Apps",
-						Detail: fmt.Sprintf("%d apps", len(recent)),
-						Kind:   KindGroup,
-					})
-				}
-			}
-			
-			// Add remaining apps (non-pinned)
-			for i := pinnedCount; i < len(matched); i++ {
-				items = append(items, m.appItem(matched[i], query))
-			}
+		}
+		// Whatever you typed can also be run as a command. Last, so it never
+		// takes Enter from an app that matched; alone when nothing did, so
+		// typing a command and pressing Enter just works, as in dmenu.
+		items = append(items, m.commandItem(strings.TrimSpace(query)))
+
+	case tab == TabSearch:
+		// No query: pins first, then the apps you use most and most
+		// recently (frecency), then the rest alphabetically.
+		items = make([]Item, 0, len(entries))
+		for _, i := range m.appOrder(time.Now()) {
+			items = append(items, m.appItem(&entries[i], query))
 		}
 
 	case tab == TabWindows:
@@ -246,11 +236,19 @@ func (m Model) Rows(tab Tab, open, query string) []Item {
 			})
 		}
 
+	case tab == TabPower:
+		for _, a := range m.Power {
+			if matchesAny(query, append([]string{a.Title}, a.Words...)...) {
+				items = append(items, powerItem(a))
+			}
+		}
+
 	case tab == TabBrowse:
 		// Inside a group: entries arrive sorted by name from desktop.Scan,
 		// so filtering preserves that order.
-		for _, e := range entries {
-			if slices.Contains(m.groupsFor(e), open) && search.MatchEntry(e, query) {
+		for i := range entries {
+			e := &entries[i]
+			if slices.Contains(m.groupsFor(*e), open) && search.MatchEntry(*e, query) {
 				items = append(items, m.appItem(e, query))
 			}
 		}
@@ -274,6 +272,10 @@ func (m Model) Empty(tab Tab, open, query string) string {
 		return fmt.Sprintf("No group matches %q", q)
 	case tab == TabSearch && IsCommand(query):
 		return "Type a command to run"
+	case tab == TabPower && len(m.Power) == 0:
+		return "No power actions: see [power] in apptray.conf"
+	case tab == TabPower:
+		return fmt.Sprintf("No power action matches %q", q)
 	}
 	return "Nothing here yet"
 }
@@ -354,17 +356,21 @@ func toggleTag(s *store.Store, id, group string) func() error {
 // found the app by something the row doesn't show, a keyword or a category,
 // the subtitle says so, so "patch" bringing up qpwgraph makes sense:
 // "matches Patchbay · Media".
-func (m Model) appItem(e desktop.Entry, query string) Item {
+//
+// e points into a slice the caller keeps: the row's Run holds on to it,
+// and an Entry is too big to copy into every row.
+func (m Model) appItem(e *desktop.Entry, query string) Item {
 	detail := e.GenericName
 	if strings.EqualFold(detail, e.Name) {
 		detail = "" // "Firefox  Firefox" says nothing
 	}
-	subtitle := strings.Join(m.groupsFor(e), ", ")
+	subtitle := strings.Join(m.groupsFor(*e), ", ")
 	if !search.Match(e.Name, query) {
-		if why := search.Describes(e, query); why != "" && why != detail {
+		if why := search.Describes(*e, query); why != "" && why != detail {
 			subtitle = "matches " + why + " · " + subtitle
 		}
 	}
+	st := m.Store // not m: a closure holding m would copy the whole Model, per row
 	return Item{
 		Title:    e.Name,
 		Detail:   detail,
@@ -373,21 +379,14 @@ func (m Model) appItem(e desktop.Entry, query string) Item {
 			if err := e.Launch(); err != nil {
 				return err
 			}
-			now := time.Now()
-			// Record launch in store for frecency scoring
-			if err := m.Store.RecordLaunch(e.ID, now); err != nil {
+			// Remembered, for frecency: what ranks used apps higher.
+			if err := st.RecordLaunch(e.ID, time.Now()); err != nil {
 				log.Printf("apptray: saving launch history: %v", err)
-			}
-			// Also record in launch history for recent apps
-			if m.History != nil {
-				if err := m.History.Append(e.ID, e.Exec); err != nil {
-					log.Printf("apptray: saving launch history: %v", err)
-				}
 			}
 			return nil
 		},
 		ID:     e.ID,
-		Pinned: m.Store.Pinned(e.ID),
+		Pinned: st.Pinned(e.ID),
 	}
 }
 
@@ -405,6 +404,15 @@ func (m Model) groupsFor(e desktop.Entry) []string {
 	return groups
 }
 
+// frecencies scores every app's use, for ordering them by it.
+func (m Model) frecencies(now time.Time) map[string]float64 {
+	ids := make([]string, len(m.Entries))
+	for i, e := range m.Entries {
+		ids[i] = e.ID
+	}
+	return m.Store.Frecencies(ids, now)
+}
+
 // usageBonus turns a frecency score into a search bonus. Capped, and small
 // next to search.Score's numbers: a few launches this week are worth about
 // one word-start match, so use settles near-ties and never buries the app
@@ -413,41 +421,38 @@ func usageBonus(frecency float64) int {
 	return min(int(frecency*10), 25)
 }
 
-// mostUsedFirst orders entries by frecency, most used first. The sort is
-// stable, so apps never launched keep their alphabetical order after the
-// rest. Like pinnedFirst, it builds a new slice.
-func mostUsedFirst(entries []desktop.Entry, frecencies map[string]float64) []desktop.Entry {
-	out := slices.Clone(entries)
-	slices.SortStableFunc(out, func(a, b desktop.Entry) int {
-		fa, fb := frecencies[a.ID], frecencies[b.ID]
-		if fa > fb {
+// appOrder is the order of the app list with nothing typed, as indexes
+// into m.Entries: pinned apps first, then by frecency, most used first. The
+// sort is stable, so apps of equal standing (never launched, say) keep the
+// alphabetical order desktop.Scan gave them. It sorts indexes, not the
+// entries themselves, which are big and are the caller's.
+func (m Model) appOrder(now time.Time) []int {
+	type rank struct {
+		pinned   bool
+		frecency float64
+	}
+	ranks := make([]rank, len(m.Entries))
+	order := make([]int, len(m.Entries))
+	for i, e := range m.Entries {
+		ranks[i] = rank{m.Store.Pinned(e.ID), m.Store.Frecency(e.ID, now)}
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int {
+		ra, rb := ranks[a], ranks[b]
+		switch {
+		case ra.pinned != rb.pinned:
+			if ra.pinned {
+				return -1
+			}
+			return 1
+		case ra.frecency > rb.frecency:
 			return -1
-		}
-		if fa < fb {
+		case ra.frecency < rb.frecency:
 			return 1
 		}
 		return 0
 	})
-	return out
-}
-
-// pinnedFirst moves pinned apps to the front, keeping the order within each
-// half. It builds a new slice: search.Filter hands back its input untouched
-// for an empty query, so entries may be the caller's own and must not be
-// reordered in place.
-func pinnedFirst(entries []desktop.Entry, s *store.Store) []desktop.Entry {
-	out := make([]desktop.Entry, 0, len(entries))
-	for _, e := range entries {
-		if s.Pinned(e.ID) {
-			out = append(out, e)
-		}
-	}
-	for _, e := range entries {
-		if !s.Pinned(e.ID) {
-			out = append(out, e)
-		}
-	}
-	return out
+	return order
 }
 
 // groupIndex counts how many of entries fall into each group. Groups named in
@@ -470,6 +475,55 @@ func sortedKeys(m map[string]int) []string {
 	}
 	slices.Sort(keys) // map order is random; the list must not reshuffle
 	return keys
+}
+
+// matchesAny reports whether query matches any of names, by matches' rule.
+func matchesAny(query string, names ...string) bool {
+	for _, n := range names {
+		if matches(n, query) {
+			return true
+		}
+	}
+	return false
+}
+
+// powerItem renders a power action as a row: its name, and on the right
+// the command it runs, so you can see what Enter will do.
+func powerItem(a power.Action) Item {
+	command := a.Command
+	item := Item{
+		Title:    a.Title,
+		Subtitle: command,
+		Run:      func() error { return spawn.Start("power", spawn.Shell(command)) },
+		Kind:     KindPower,
+	}
+	if a.Confirm {
+		item.Confirm = "Enter again to " + strings.ToLower(a.Title) + ": unsaved work in open apps is lost"
+	}
+	return item
+}
+
+// namesPower reports whether a query in Search names power action a: it
+// starts one of a's words ("reb" for Reboot, "sleep" for Suspend, "power"
+// for them all). Stricter than the fuzzy matching apps get, or "re" would
+// bring up Hibernate (h-i-b-e-R-n-a-t-E) under every search.
+func namesPower(a power.Action, query string) bool {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if len([]rune(q)) < 2 {
+		return false
+	}
+	for _, phrase := range append([]string{a.Title}, a.Words...) {
+		phrase = strings.ToLower(phrase)
+		if strings.HasPrefix(phrase, q) {
+			return true
+		}
+		for _, word := range strings.Fields(phrase) {
+			if strings.HasPrefix(word, q) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // matches applies the same fuzzy rule search.Filter uses on app names to the

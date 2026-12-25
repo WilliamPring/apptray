@@ -5,8 +5,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
+	"runtime"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 )
 
 // DefaultDirs returns the folders where Linux keeps .desktop files, highest
@@ -61,10 +64,12 @@ func DefaultDirs() []string {
 
 // Scan parses every .desktop file in dirs and returns the entries sorted by name.
 // When the same ID appears in several dirs, the first one wins.
+//
+// The files are read in parallel: a few hundred of them, read at every
+// start, before the window can show anything. Which copy of an ID wins is
+// still decided in dir order, afterwards, exactly as a one-by-one scan would.
 func Scan(dirs []string) ([]Entry, error) {
-	var entries []Entry
-	seen := make(map[string]bool)
-
+	var paths []string
 	for _, dir := range dirs {
 		files, err := os.ReadDir(dir)
 		if err != nil {
@@ -74,33 +79,51 @@ func Scan(dirs []string) ([]Entry, error) {
 			}
 			return nil, err // anything else (permissions...) is a real problem
 		}
-
 		for _, file := range files {
 			if file.IsDir() || !strings.HasSuffix(file.Name(), ".desktop") {
 				continue
 			}
-
-			e, err := ParseFile(filepath.Join(dir, file.Name()))
-			if err != nil {
-				continue // unreadable: skip it, and let a lower dir's copy show
-			}
-			if seen[e.ID] {
-				continue // an earlier (higher priority) dir already decided this ID
-			}
-			// Claim the ID before deciding whether to show it. A user hides a
-			// system app by putting a copy in ~/.local with Hidden=true (often
-			// with no Name at all); that copy must still shadow the system one,
-			// or the app the user hid comes straight back.
-			seen[e.ID] = true
-			if e.Name == "" || !e.ShouldShow() {
-				continue // nameless or not meant for menus: skip it
-			}
-			entries = append(entries, e)
+			paths = append(paths, filepath.Join(dir, file.Name()))
 		}
 	}
 
-	sort.Slice(entries, func(i, j int) bool {
-		return strings.ToLower(entries[i].Name) < strings.ToLower(entries[j].Name)
-	})
+	parsed := make([]Entry, len(paths))
+	failed := make([]bool, len(paths))
+	var next atomic.Int64 // the next path to parse, shared by the workers
+	var wg sync.WaitGroup
+	for range min(runtime.GOMAXPROCS(0), max(len(paths)/16, 1)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := int(next.Add(1) - 1); i < len(paths); i = int(next.Add(1) - 1) {
+				e, err := ParseFile(paths[i])
+				parsed[i], failed[i] = e, err != nil
+			}
+		}()
+	}
+	wg.Wait()
+
+	var entries []Entry
+	seen := make(map[string]bool, len(paths))
+	for i, e := range parsed {
+		if failed[i] {
+			continue // unreadable: skip it, and let a lower dir's copy show
+		}
+		if seen[e.ID] {
+			continue // an earlier (higher priority) dir already decided this ID
+		}
+		// Claim the ID before deciding whether to show it. A user hides a
+		// system app by putting a copy in ~/.local with Hidden=true (often
+		// with no Name at all); that copy must still shadow the system one,
+		// or the app the user hid comes straight back.
+		seen[e.ID] = true
+		if e.Name == "" || !e.ShouldShow() {
+			continue // nameless or not meant for menus: skip it
+		}
+		entries = append(entries, e)
+	}
+
+	// Stable, so two apps with the same name keep dir order between runs.
+	slices.SortStableFunc(entries, func(a, b Entry) int { return strings.Compare(a.NameLower, b.NameLower) })
 	return entries, nil
 }

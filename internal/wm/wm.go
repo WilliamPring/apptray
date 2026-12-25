@@ -1,6 +1,7 @@
 // Package wm talks to the window manager: which windows are open, and
-// focusing one. It speaks to i3 (and sway, which shares i3's protocol)
-// through i3-msg / swaymsg, which ship with them.
+// focusing one. It speaks i3's IPC protocol to i3 (and sway, which shares
+// it), over the socket when it knows where that is, else through i3-msg /
+// swaymsg, which ship with them.
 package wm
 
 import (
@@ -8,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 )
@@ -52,11 +52,7 @@ func FocusedFullscreen(windows []Window) (Window, bool) {
 // if it is on the workspace you are on; on another workspace, you stay
 // where you are.
 func SetFullscreen(id int64, mode Fullscreen) error {
-	out, err := exec.Command(msgCommand(), fullscreenCommand(id, mode)).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("setting fullscreen: %w: %s", err, strings.TrimSpace(string(out)))
-	}
-	return nil
+	return command("setting fullscreen", fullscreenCommand(id, mode))
 }
 
 func fullscreenCommand(id int64, mode Fullscreen) string {
@@ -94,7 +90,7 @@ func msgCommand() string {
 //
 // It returns an error when no i3 or sway is running to ask.
 func List() ([]Window, error) {
-	out, err := exec.Command(msgCommand(), "-t", "get_tree").Output()
+	out, err := ask(msgGetTree, "")
 	if err != nil {
 		return nil, fmt.Errorf("asking the window manager for its windows: %w", err)
 	}
@@ -108,11 +104,7 @@ func List() ([]Window, error) {
 // Focus switches to the window with i3 container id, changing workspace if
 // it has to.
 func Focus(id int64) error {
-	out, err := exec.Command(msgCommand(), fmt.Sprintf("[con_id=%d] focus", id)).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("focusing window: %w: %s", err, strings.TrimSpace(string(out)))
-	}
-	return nil
+	return command("focusing window", fmt.Sprintf("[con_id=%d] focus", id))
 }
 
 // BringHere moves the window with i3 container id onto the workspace you
@@ -121,11 +113,7 @@ func Focus(id int64) error {
 // apptray's own window, floating over the workspace you opened it on.
 // A scratchpad window comes out of hiding, still floating.
 func BringHere(id int64) error {
-	out, err := exec.Command(msgCommand(), bringHereCommand(id)).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("moving window here: %w: %s", err, strings.TrimSpace(string(out)))
-	}
-	return nil
+	return command("moving window here", bringHereCommand(id))
 }
 
 // bringHereCommand is BringHere's i3 command. Criteria before a comma-joined
@@ -144,11 +132,7 @@ func Exec(line string) error {
 	if msgCommand() != "i3-msg" {
 		return errors.New("exec through the window manager: i3 only")
 	}
-	out, err := exec.Command("i3-msg", execCommand(line)).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("exec through i3: %w: %s", err, strings.TrimSpace(string(out)))
-	}
-	return nil
+	return command("exec through i3", execCommand(line))
 }
 
 // execCommand quotes line for i3's command parser. Unquoted, exec's
@@ -162,11 +146,7 @@ func execCommand(line string) string {
 // Close asks the window with i3 container id to close, as clicking its close
 // button would: the app may still ask to save first.
 func Close(id int64) error {
-	out, err := exec.Command(msgCommand(), fmt.Sprintf("[con_id=%d] kill", id)).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("closing window: %w: %s", err, strings.TrimSpace(string(out)))
-	}
-	return nil
+	return command("closing window", fmt.Sprintf("[con_id=%d] kill", id))
 }
 
 // node is the part of i3's layout tree we read. Everything is a node: the

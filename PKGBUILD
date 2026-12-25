@@ -2,7 +2,7 @@
 pkgname=apptray
 pkgver=1.0.0
 pkgrel=1
-pkgdesc='A window switcher, app launcher and command runner for i3'
+pkgdesc='Launcher, window switcher, command runner and power menu for i3 and sway'
 arch=('x86_64' 'aarch64')
 url='https://github.com/WilliamPring/apptray'
 license=('MIT')
@@ -10,6 +10,8 @@ depends=('glibc' 'libglvnd' 'libx11' 'libxcursor' 'libxrandr' 'libxinerama' 'lib
 makedepends=('go')
 optdepends=('i3-wm: window switching and focus'
             'sway: window switching and focus under sway'
+            'i3lock: Lock screen under i3'
+            'swaylock: Lock screen under sway'
             'xclip: clipboard history'
             'xsel: clipboard history, instead of xclip')
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
@@ -35,7 +37,8 @@ build() {
 check() {
   cd "${pkgname}-${pkgver}"
   export GOPATH="${srcdir}/gopath"
-  go test ./internal/config/... ./internal/desktop/... ./internal/search/... ./internal/store/...
+  go test ./internal/config/... ./internal/desktop/... ./internal/launcher/... ./internal/power/... \
+    ./internal/search/... ./internal/spawn/... ./internal/store/... ./internal/wm/...
 }
 
 package() {
