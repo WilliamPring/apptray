@@ -8,6 +8,7 @@ import (
 
 	"apptray/internal/config"
 	"apptray/internal/desktop"
+	"apptray/internal/power"
 	"apptray/internal/store"
 	"apptray/internal/wm"
 )
@@ -156,7 +157,7 @@ func TestParseMode(t *testing.T) {
 		{"categories", TabBrowse, "", true}, // the old name keeps working
 		{"run", TabSearch, ">", true},       // Search, ready for a command
 		{"  Search  ", TabSearch, "", true},
-		{"power", TabSearch, "", false}, // not until the actions are real
+		{"power", TabPower, "", true}, // lock, reboot, shut down...
 		{"nope", TabSearch, "", false},
 		{"", TabSearch, "", false},
 	}
@@ -336,7 +337,7 @@ func TestRunRows(t *testing.T) {
 	s.RecordRun("htop")
 	s.RecordRun("git status") // most recent
 	m := Model{Entries: entries, Config: cfg, Store: s,
-		Programs: []string{"git", "gitk", "htop", "nvim", "vim"}}
+		Programs: func() []string { return []string{"git", "gitk", "htop", "nvim", "vim"} }}
 
 	tests := []struct {
 		query string
@@ -510,5 +511,111 @@ func TestSearchShowsAnOpenAppsWindows(t *testing.T) {
 	// A window shows up only beside its app: its title is not searched here.
 	if got := titles(m.Rows(TabSearch, "", "dota")); !reflect.DeepEqual(got, []string{"Run: dota"}) {
 		t.Errorf("dota = %q, want only the run row", got)
+	}
+}
+
+// powerFixture is every power action, as on an i3 machine with systemd.
+func powerFixture() []power.Action {
+	return power.Actions(power.System{WM: "i3", SleepStates: "mem disk", Swap: true,
+		Has: func(p string) bool { return p == "systemctl" || p == "i3lock" }}, nil)
+}
+
+func TestPowerTab(t *testing.T) {
+	entries, cfg := fixture()
+	m := Model{Entries: entries, Config: cfg, Store: store.Memory(), Power: powerFixture()}
+
+	// Least disruptive first: one Down from the top is never Shut down.
+	want := []string{"Lock screen", "Suspend", "Hibernate", "Log out", "Reboot", "Shut down"}
+	rows := m.Rows(TabPower, "", "")
+	if got := titles(rows); !reflect.DeepEqual(got, want) {
+		t.Fatalf("Power = %q, want %q", got, want)
+	}
+	for _, r := range rows {
+		if r.Run == nil || r.Kind != KindPower || r.ID != "" {
+			t.Errorf("%s: want a Run, KindPower and no app ID (so it cannot be pinned)", r.Title)
+		}
+		if ends := r.Title == "Log out" || r.Title == "Reboot" || r.Title == "Shut down"; (r.Confirm != "") != ends {
+			t.Errorf("%s: Confirm = %q; only what ends the session asks twice", r.Title, r.Confirm)
+		}
+	}
+	if rows[4].Subtitle != "systemctl reboot" {
+		t.Errorf("Reboot subtitle = %q, want the command it runs", rows[4].Subtitle)
+	}
+
+	// Filtered by name, or by another word for it.
+	for query, want := range map[string][]string{
+		"reb":     {"Reboot"},
+		"restart": {"Reboot"},
+		"sleep":   {"Suspend", "Hibernate"},
+		"zzz":     nil,
+	} {
+		if got := titles(m.Rows(TabPower, "", query)); !(len(got) == 0 && want == nil) && !reflect.DeepEqual(got, want) {
+			t.Errorf("Power %q = %q, want %q", query, got, want)
+		}
+	}
+	if got := m.Empty(TabPower, "", "zzz"); got != `No power action matches "zzz"` {
+		t.Errorf("Empty = %q", got)
+	}
+	if got := (Model{Store: store.Memory()}).Empty(TabPower, "", ""); !strings.Contains(got, "[power]") {
+		t.Errorf("Empty with no actions = %q, want a pointer to [power]", got)
+	}
+}
+
+func TestSearchFindsPowerActionsByName(t *testing.T) {
+	entries, cfg := fixture()
+	m := Model{Entries: entries, Config: cfg, Store: store.Memory(), Power: powerFixture()}
+
+	// After any app that matches, before the run row.
+	if got := titles(m.Rows(TabSearch, "", "reboot")); !reflect.DeepEqual(got, []string{"Reboot", "Run: reboot"}) {
+		t.Errorf("reboot = %q", got)
+	}
+	if got := titles(m.Rows(TabSearch, "", "power")); len(got) != 7 {
+		t.Errorf("power = %q, want every action and the run row", got)
+	}
+	// Not by a letter or two scattered through a name: "re" is not Hibernate.
+	for _, q := range []string{"r", "re", "fire", ""} {
+		for _, r := range m.Rows(TabSearch, "", q) {
+			if r.Kind == KindPower && !(q == "re" && r.Title == "Reboot") {
+				t.Errorf("%q brought up %s", q, r.Title)
+			}
+		}
+	}
+}
+
+func TestSearchRanksWithFuzzyMatching(t *testing.T) {
+	// The default search mode: best placement of the letters, use as a
+	// tie-break, and nonsense finds nothing (it once found Firefox from
+	// "xyzf", because the last letter started a word).
+	entries, _ := fixture()
+	s := store.Memory()
+	s.RecordLaunch("code", time.Now())
+	m := Model{Entries: entries, Config: config.Default(), Store: s}
+	if got := titles(m.Rows(TabSearch, "", "xyzf")); !reflect.DeepEqual(got, []string{"Run: xyzf"}) {
+		t.Errorf("xyzf = %q, want only the run row", got)
+	}
+	if got := titles(m.Rows(TabSearch, "", "fire")); got[0] != "Firefox" {
+		t.Errorf("fire = %q, want Firefox first", got)
+	}
+}
+
+func TestPreparedModelGivesTheSameRows(t *testing.T) {
+	entries, cfg := fixture()
+	m := Model{Entries: entries, Config: cfg, Store: store.Memory(), Windows: []wm.Window{
+		{ID: 2, Title: "Mozilla Firefox", Class: "firefox", Workspace: "web"},
+		{ID: 3, Title: "Slack", Class: "Slack", Workspace: "2"},
+		{ID: 4, Title: "Dota 2", Class: "steam_app_570", Workspace: "9"},
+	}}
+	p := m.Prepared()
+	for _, q := range []string{"", "fire", "s", "dota"} {
+		for _, tab := range []Tab{TabSearch, TabWindows} {
+			a, b := m.Rows(tab, "", q), p.Rows(tab, "", q)
+			if !reflect.DeepEqual(titles(a), titles(b)) {
+				t.Errorf("tab %d %q: plain %q, prepared %q", tab, q, titles(a), titles(b))
+			}
+			// Twice, so the second answer comes from what the first remembered.
+			if c := p.Rows(tab, "", q); !reflect.DeepEqual(titles(b), titles(c)) {
+				t.Errorf("tab %d %q: first %q, then %q", tab, q, titles(b), titles(c))
+			}
+		}
 	}
 }

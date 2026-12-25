@@ -1,0 +1,156 @@
+# Configuring apptray
+
+apptray reads `~/.config/apptray/apptray.conf` (or `$XDG_CONFIG_HOME/apptray/apptray.conf`)
+each time it opens, so changes apply the next time you open it. Every section is optional;
+add only what you want to change. [apptray.conf](../apptray.conf) in the repo is a
+commented example to copy from.
+
+```ini
+[settings]
+tabs = bottom
+unfocus = close
+
+[keys]
+pin = alt+p
+
+[theme]
+name = nord
+
+[groups]
+Work = slack; zoom; code
+
+[power]
+lock = i3lock -c 000000
+```
+
+If a line has a problem, apptray skips it, keeps the default, and shows a notice at the top
+of the window. Run `apptray` from a terminal to see which line it was.
+
+- [Settings](#settings)
+- [Keys](#keys)
+- [Themes](#themes)
+- [Groups](#groups)
+- [Power](#power)
+
+## Settings
+
+| Setting | Values | Default |
+|---|---|---|
+| `tabs` | `bottom` or `top`: where the tab bar goes | `bottom` |
+| `unfocus` | `close` closes apptray when you click away, as rofi does; `stay` keeps it open | `stay` |
+| `searchmode` | how names are ranked. `fuzzy` scores where your letters land (`thb` finds Thunderbird); `prefix` puts an exact name, then names that start with what you typed, ahead of other matches | `fuzzy` |
+
+## Keys
+
+Pin and tag can be moved, for example off keys your window manager already grabs:
+
+```ini
+[keys]
+pin = alt+p          # default ctrl+s
+tag = ctrl+shift+t   # default ctrl+t
+```
+
+A binding is one or more modifiers and a key, joined with `+`.
+
+- **Modifiers:** `ctrl`, `alt`, `super`, `shift`. i3's `mod1` (Alt) and `mod4` (Super) work
+  too. You need at least one of `ctrl`, `alt` or `super`, or the key would just type into
+  the search box.
+- **Keys:** a letter, a digit, or `f1` to `f12`.
+- Your bindings take priority over built-in ones: `pin = ctrl+p` pins instead of moving up.
+- `ctrl+z`, `ctrl+y`, `ctrl+v`, `ctrl+c`, `ctrl+x` and `ctrl+a` can't be used. The search
+  box needs them for undo, redo, paste, copy, cut and select all.
+
+i3 sees every key before apptray does. If your i3 config binds a key, apptray never gets
+it, so pick a combination i3 doesn't use.
+
+## Themes
+
+```ini
+[theme]
+name = nord
+```
+
+To try a theme without editing the file, run `apptray -theme dracula`. With no `[theme]` you
+get `dark`. `default` is Fyne's own look, which follows your desktop's light or dark setting.
+
+| | |
+|---|---|
+| <img src="themes/dark.png" alt="dark" width="400"><br>`dark` | <img src="themes/light.png" alt="light" width="400"><br>`light` |
+| <img src="themes/black.png" alt="black" width="400"><br>`black` | <img src="themes/catppuccin-latte.png" alt="catppuccin-latte" width="400"><br>`catppuccin-latte` |
+| <img src="themes/catppuccin-mocha.png" alt="catppuccin-mocha" width="400"><br>`catppuccin-mocha` | <img src="themes/dracula.png" alt="dracula" width="400"><br>`dracula` |
+| <img src="themes/gruvbox.png" alt="gruvbox" width="400"><br>`gruvbox` | <img src="themes/nord.png" alt="nord" width="400"><br>`nord` |
+| <img src="themes/one-dark.png" alt="one-dark" width="400"><br>`one-dark` | <img src="themes/rose-pine.png" alt="rose-pine" width="400"><br>`rose-pine` |
+| <img src="themes/solarized-dark.png" alt="solarized-dark" width="400"><br>`solarized-dark` | <img src="themes/solarized-light.png" alt="solarized-light" width="400"><br>`solarized-light` |
+| <img src="themes/tokyo-night.png" alt="tokyo-night" width="400"><br>`tokyo-night` | |
+
+### Your own colours
+
+Any colour you set in `[theme]` overrides the named theme. Change one colour:
+
+```ini
+[theme]
+name = gruvbox
+accent = #fe8019
+```
+
+Or write a whole theme. Without a `name`, any colour you leave out comes from `dark`:
+
+```ini
+[theme]
+mode = dark
+background = #000000
+surface = #161616
+text = #e6e6e6
+muted = #7a7a7a
+accent = #e86a33
+```
+
+| Key | Colours |
+|---|---|
+| `mode` | `dark`, `light`, or `system` to follow the desktop |
+| `background` | the window |
+| `surface` | the search box |
+| `text` | app names and what you type |
+| `muted` | secondary text: subtitles, inactive tabs, the key hint |
+| `accent` | the selected row, the active tab, stars, the search box outline |
+
+Colours are `#rrggbb`, `#rgb` or `#rrggbbaa`.
+
+## Groups
+
+Groups show up in the Browse tab. You can make them from the window with `Ctrl+T`, or list
+them here:
+
+```ini
+[groups]
+Work = slack; zoom; code
+Media = vlc; spotify
+```
+
+The names on the right are app IDs: the `.desktop` file name without `.desktop`. To see
+them, run:
+
+```sh
+ls /usr/share/applications ~/.local/share/applications
+```
+
+A group adds to an app's own category rather than replacing it. With `Gaming = steam;
+discord`, Discord appears under both Gaming and Internet.
+
+## Power
+
+Each power action can run your own command, or be hidden with `off`:
+
+```ini
+[power]
+lock = i3lock -c 1e1e2e -e
+suspend = systemctl suspend-then-hibernate
+hibernate = off
+```
+
+The actions are `lock`, `suspend`, `hibernate`, `logout`, `reboot` and `shutdown`. The
+aliases `poweroff`, `restart`, `sleep` and `exit` also work. Commands run through `sh`, so
+`a && b` is fine. Log out, Reboot and Shut down still ask for a second Enter whatever command
+you give them.
+
+The defaults are listed in the [usage guide](usage.md#power).

@@ -1,157 +1,171 @@
-// Package search provides fuzzy matching functionality for apptray.
 package search
 
 import (
 	"strings"
+	"unicode/utf8"
 )
 
-// FuzzyScore computes a fuzzy match score between query and target.
-// It returns the score (higher is better) and the indices of matched characters.
+// FuzzyScore scores query against target, case-insensitively, by the best
+// way of placing query's letters in order in target: a word-start bonus for
+// a letter that begins a word, a bonus for a letter that follows the previous
+// one directly, and a penalty for every letter skipped. It returns the score
+// and the rune positions in target the letters were placed at, or 0 and nil
+// when target does not hold query's letters in order.
 //
-// The algorithm uses dynamic programming to find the best matching subsequence.
-// It applies bonuses for:
-//   - Prefix matches (query matches start of target)
-//   - Word boundary matches (after space, hyphen, etc.)
-//   - Consecutive character matches
+// It uses the same points as Score, but where Score places each letter at
+// the first spot it can, FuzzyScore finds the best placement: "code" in "VS
+// Code Insiders" lands on the word "Code", not on letters scattered before
+// it. That costs a pass over target per letter of query (dynamic
+// programming), so FuzzySearch only does it for names that match at all.
 //
-// And penalties for:
-//   - Gaps between matched characters
+// A match can score 0 or less (letters far apart, none at a word start): it
+// is still a match, only a poor one.
 func FuzzyScore(query, target string) (int, []int) {
-	if query == "" {
-		return 0, []int{}
+	var m matcher
+	score, ok := m.score(strings.ToLower(target), strings.ToLower(strings.TrimSpace(query)), true)
+	if !ok {
+		return 0, nil
 	}
-
-	queryLower := strings.ToLower(query)
-	targetLower := strings.ToLower(target)
-	queryLen := len(queryLower)
-	targetLen := len(targetLower)
-
-	if queryLen > targetLen {
-		return 0, []int{}
-	}
-
-	// DP table: dp[i][j] = best score for matching query[:i] with target[:j]
-	dp := make([][]int, queryLen+1)
-	for i := range dp {
-		dp[i] = make([]int, targetLen+1)
-	}
-
-	// Track matched indices for reconstruction
-	// parent[i][j] stores the previous (i, j) position
-	parent := make([][]int, queryLen+1)
-	parentIdx := make([][]int, queryLen+1)
-	for i := range parent {
-		parent[i] = make([]int, targetLen+1)
-		parentIdx[i] = make([]int, targetLen+1)
-	}
-
-	// Initialize first row (empty query)
-	for j := 0; j <= targetLen; j++ {
-		dp[0][j] = 0
-	}
-
-	// Fill the DP table
-	for i := 1; i <= queryLen; i++ {
-		for j := 1; j <= targetLen; j++ {
-			q := queryLower[i-1]
-			t := targetLower[j-1]
-
-			bestScore := -1
-			bestPrevI := -1
-			bestPrevJ := -1
-
-			// Option 1: Skip target character
-			if dp[i][j-1] > bestScore {
-				bestScore = dp[i][j-1]
-				bestPrevI = i
-				bestPrevJ = j - 1
-			}
-
-			// Option 2: Match query character with target character
-			if q == t {
-				score := 0
-				prevScore := dp[i-1][j-1]
-
-				// Calculate score for this match
-				if j == 1 {
-					// First character of target - prefix bonus
-					score = prevScore + 10
-				} else if j > 1 && isBoundary(rune(targetLower[j-2])) {
-					// Character after word boundary
-					score = prevScore + 10
-				} else {
-					score = prevScore
-				}
-
-				// Bonus for consecutive match
-				if j > 1 && i > 1 && dp[i-1][j-1] > dp[i-1][j-2] {
-					if targetLower[j-2] == queryLower[i-2] {
-						score += 5
-					}
-				}
-
-				if score > bestScore {
-					bestScore = score
-					bestPrevI = i - 1
-					bestPrevJ = j - 1
-				}
-			}
-
-			dp[i][j] = bestScore
-			parent[i][j] = bestPrevI
-			parentIdx[i][j] = bestPrevJ
-		}
-	}
-
-	// Find best match end position
-	bestScore := -1
-	bestJ := -1
-	for j := 1; j <= targetLen; j++ {
-		if dp[queryLen][j] > bestScore {
-			bestScore = dp[queryLen][j]
-			bestJ = j
-		}
-	}
-
-	if bestScore < 0 {
-		return 0, []int{}
-	}
-
-	// Reconstruct matched indices
-	matchedIndices := make([]int, 0, queryLen)
-	i := queryLen
-	j := bestJ
-	for i > 0 && j > 0 {
-		if parent[i][j] == i-1 && parentIdx[i][j] == j-1 {
-			// This character was matched
-			matchedIndices = append(matchedIndices, j-1)
-			i--
-			j--
-		} else {
-			// Skip this target character
-			j--
-		}
-	}
-
-	// Reverse to get indices in order
-	for left, right := 0, len(matchedIndices)-1; left < right; left, right = left+1, right-1 {
-		matchedIndices[left], matchedIndices[right] = matchedIndices[right], matchedIndices[left]
-	}
-
-	// Apply penalties for gaps
-	finalScore := bestScore
-	for i := 1; i < len(matchedIndices); i++ {
-		gap := matchedIndices[i] - matchedIndices[i-1]
-		if gap > 1 {
-			finalScore -= (gap - 1)
-		}
-	}
-
-	return finalScore, matchedIndices
+	return score, m.positions
 }
 
-// FuzzyMatch reports whether query matches target using fuzzy matching.
+// FuzzyMatch reports whether target holds query's letters in order.
 func FuzzyMatch(query, target string) bool {
-	score, _ := FuzzyScore(query, target)
-	return score > 0
+	_, ok := Score(target, query)
+	return ok
+}
+
+// matcher holds FuzzyScore's working memory, so a caller scoring many names
+// in a row (FuzzySearch, on every keystroke) allocates it once, not per name.
+type matcher struct {
+	hay, q    []rune
+	cur, prev []int // the best score with the current/previous letter placed at each position
+	from      []int // positions: where each placement came from, row by row
+	positions []int
+}
+
+// minScore stands for "cannot be placed here". Far below any real score,
+// and far enough from the int limits that adding to it cannot overflow.
+const minScore = -1 << 40
+
+// score is FuzzyScore on already lower-cased strings. With positions, it
+// also records where each letter went, in m.positions.
+func (m *matcher) score(hay, q string, positions bool) (int, bool) {
+	if q == "" {
+		m.positions = m.positions[:0]
+		return 0, true
+	}
+	// Most names do not match: rule them out in one cheap pass first.
+	if !subsequence(hay, q) {
+		return 0, false
+	}
+	m.hay, m.q = appendRunes(m.hay[:0], hay), appendRunes(m.q[:0], q)
+	n, k := len(m.hay), len(m.q)
+	m.cur, m.prev = grow(m.cur, n), grow(m.prev, n)
+	if positions {
+		m.from = grow(m.from, n*k)
+	}
+
+	// Row i: the best score for q[:i+1] with q[i] placed at j.
+	//
+	//	placed right after the previous letter: prev[j-1] + bonusConsecutive
+	//	placed after a gap:  max over p < j-1 of prev[p] - (j-p-1) + wordStart(j)
+	//
+	// The second is a running maximum of prev[p]+p, so each row is one pass.
+	for j := range n {
+		m.cur[j] = minScore
+		if m.hay[j] == m.q[0] {
+			m.cur[j] = m.wordStart(j) - j*penaltyGap // letters skipped before the first count too
+		}
+	}
+	for i := 1; i < k; i++ {
+		m.cur, m.prev = m.prev, m.cur
+		best, bestAt := minScore, -1 // max of prev[p]+p for p < j-1
+		for j := range n {
+			if j >= 2 && m.prev[j-2] != minScore && m.prev[j-2]+(j-2) > best {
+				best, bestAt = m.prev[j-2]+(j-2), j-2
+			}
+			m.cur[j] = minScore
+			if m.hay[j] != m.q[i] {
+				continue
+			}
+			from := -1
+			if j >= 1 && m.prev[j-1] != minScore {
+				m.cur[j], from = m.prev[j-1]+bonusConsecutive, j-1
+			}
+			if bestAt >= 0 {
+				if s := best - (j-1)*penaltyGap + m.wordStart(j); s > m.cur[j] {
+					m.cur[j], from = s, bestAt
+				}
+			}
+			if positions {
+				m.from[i*n+j] = from
+			}
+		}
+	}
+
+	score, at := minScore, -1
+	for j, s := range m.cur[:n] {
+		if s > score {
+			score, at = s, j
+		}
+	}
+	if at < 0 {
+		return 0, false // unreachable after subsequence, but cheap to be sure
+	}
+	if positions {
+		m.positions = grow(m.positions, k)
+		for i := k - 1; i >= 0; i-- {
+			m.positions[i] = at
+			if i > 0 {
+				at = m.from[i*n+at]
+			}
+		}
+	}
+	return score, true
+}
+
+// wordStart is bonusWordStart when hay[j] begins a word, else 0.
+func (m *matcher) wordStart(j int) int {
+	if j == 0 || isBoundary(m.hay[j-1]) {
+		return bonusWordStart
+	}
+	return 0
+}
+
+// subsequence reports whether q's runes appear in hay in order, without
+// allocating: the test every match must pass, and most names fail early.
+func subsequence(hay, q string) bool {
+	at := 0
+	for _, want := range q {
+		if want < utf8.RuneSelf {
+			i := strings.IndexByte(hay[at:], byte(want))
+			if i < 0 {
+				return false
+			}
+			at += i + 1
+			continue
+		}
+		i := strings.IndexRune(hay[at:], want)
+		if i < 0 {
+			return false
+		}
+		at += i + utf8.RuneLen(want)
+	}
+	return true
+}
+
+func appendRunes(dst []rune, s string) []rune {
+	for _, r := range s {
+		dst = append(dst, r)
+	}
+	return dst
+}
+
+// grow returns s with length n, reusing its memory when it is big enough.
+func grow(s []int, n int) []int {
+	if cap(s) < n {
+		return make([]int, n, n+n/2)
+	}
+	return s[:n]
 }

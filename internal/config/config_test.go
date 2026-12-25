@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"apptray/internal/desktop"
@@ -493,9 +494,9 @@ func TestSaveAndReload(t *testing.T) {
 
 func TestValidate(t *testing.T) {
 	tests := []struct {
-		name       string
-		config     Config
-		wantWarns  int
+		name      string
+		config    Config
+		wantWarns int
 	}{
 		{
 			"all defaults are valid",
@@ -585,5 +586,45 @@ func TestDefaultConfigValues(t *testing.T) {
 	}
 	if !c.CloseOnSelect {
 		t.Errorf("CloseOnSelect = %v, want true", c.CloseOnSelect)
+	}
+}
+
+func TestLoadPower(t *testing.T) {
+	path := writeConf(t, `
+[power]
+lock = i3lock -c 000000   # a comment
+poweroff = systemctl poweroff -i
+Hibernate = off
+explode = boom
+`)
+	got, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+	want := map[string]string{"lock": "i3lock -c 000000", "shutdown": "systemctl poweroff -i", "hibernate": "off"}
+	if !reflect.DeepEqual(got.Power, want) {
+		t.Errorf("Power = %v, want %v", got.Power, want)
+	}
+	if len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], `"explode"`) {
+		t.Errorf("Warnings = %q, want one about explode", got.Warnings)
+	}
+}
+
+// "default" is a theme you can pick (Fyne's own look), not a stand-in for
+// "no theme given": with no [theme] at all you get dark.
+func TestThemeNameDefaultCanBeChosen(t *testing.T) {
+	got, err := Load(writeConf(t, "[theme]\nname = default\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ThemeName != "default" {
+		t.Errorf("[theme] name = default gave %q", got.ThemeName)
+	}
+	got, err = Load(writeConf(t, "[settings]\ntabs = top\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ThemeName != "dark" {
+		t.Errorf("no [theme] gave %q, want dark", got.ThemeName)
 	}
 }

@@ -3,7 +3,6 @@ package desktop
 import (
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"apptray/internal/spawn"
@@ -125,11 +124,7 @@ func (e Entry) OwnsWindow(class string) bool {
 	if e.StartupWMClass != "" {
 		return strings.EqualFold(class, e.StartupWMClass)
 	}
-	candidates := []string{e.ID, e.ID[strings.LastIndex(e.ID, ".")+1:], e.Name}
-	if argv, err := Command(e.Exec); err == nil {
-		candidates = append(candidates, filepath.Base(argv[0]))
-	}
-	for _, c := range candidates {
+	for _, c := range [...]string{e.ID, e.ID[strings.LastIndex(e.ID, ".")+1:], e.Name, e.ProgramName()} {
 		if c != "" && strings.EqualFold(class, c) {
 			return true
 		}

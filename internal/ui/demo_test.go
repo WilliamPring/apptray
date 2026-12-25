@@ -18,6 +18,7 @@ import (
 	"apptray/internal/config"
 	"apptray/internal/desktop"
 	"apptray/internal/launcher"
+	"apptray/internal/power"
 	"apptray/internal/store"
 	"apptray/internal/wm"
 )
@@ -48,13 +49,15 @@ func TestDocs(t *testing.T) {
 	record(t, a, filepath.Join(dir, "windows.gif"), launcher.TabWindows, windowsScript)
 	record(t, a, filepath.Join(dir, "search.gif"), launcher.TabSearch, searchScript)
 	record(t, a, filepath.Join(dir, "pins-tags.gif"), launcher.TabSearch, pinsTagsScript)
+	record(t, a, filepath.Join(dir, "power.gif"), launcher.TabPower, powerScript)
 	record(t, a, filepath.Join(dir, "demo.gif"), launcher.TabSearch, func(s *session) {
 		searchScript(s)
 		s.typing("fire", 150) // Firefox is open: switch to it, or open another
 		s.clear(30)
 		s.key(fyne.KeyTab, 170) // the Windows tab
-		s.key(fyne.KeyTab, 20)
-		s.key(fyne.KeyTab, 60) // round to Search
+		s.key(fyne.KeyTab, 20)  // Browse
+		s.key(fyne.KeyTab, 90)  // Power
+		s.key(fyne.KeyTab, 60)  // round to Search
 		pinsTagsScript(s)
 	})
 
@@ -158,7 +161,22 @@ func pinsTagsScript(s *session) {
 	s.key(fyne.KeyTab, 60) // Browse,
 	s.typing("wo", 160)    // where Work is now a group of its own
 	s.clear(20)
+	s.key(fyne.KeyTab, 20) // past Power,
 	s.key(fyne.KeyTab, 60) // round to Search
+}
+
+// powerScript: apptray opened as a power menu (-mode power). Reboot asks
+// before it does anything, and moving away forgets the question.
+func powerScript(s *session) {
+	s.hold(150)
+	s.key(fyne.KeyDown, 20)
+	s.key(fyne.KeyDown, 20)
+	s.key(fyne.KeyDown, 20)
+	s.key(fyne.KeyDown, 60)    // Reboot
+	s.key(fyne.KeyReturn, 200) // "Enter again to reboot"
+	s.key(fyne.KeyUp, 60)      // moving away forgets it
+	s.typing("sus", 150)       // filter by name
+	s.clear(60)
 }
 
 func writePNG(t *testing.T, path string, img image.Image) {
@@ -190,7 +208,7 @@ func demoModel(st *store.Store) launcher.Model {
 		Entries:  demoApps(),
 		Config:   config.Default(),
 		Store:    st,
-		Programs: []string{"btop", "git", "htop", "nvim", "ssh", "top", "vim"},
+		Programs: func() []string { return []string{"btop", "git", "htop", "nvim", "ssh", "top", "vim"} },
 		// Most recent first, the one you came from last, as wm.List gives them.
 		Windows: []wm.Window{
 			{ID: 1, Title: "Release notes - Mozilla Firefox", Class: "firefox", Workspace: "3"},
@@ -201,6 +219,13 @@ func demoModel(st *store.Store) launcher.Model {
 			{ID: 6, Title: "Lo-fi beats to code to - Brave", Class: "Brave-browser", Workspace: "3"},
 			{ID: 7, Title: "~/repos/apptray - Alacritty", Class: "Alacritty", Workspace: "1", Focused: true},
 		},
+		// A typical i3 machine: systemd, i3lock, swap on disk.
+		Power: power.Actions(power.System{
+			WM:          "i3",
+			Has:         func(p string) bool { return p == "systemctl" || p == "i3lock" },
+			SleepStates: "freeze mem disk",
+			Swap:        true,
+		}, nil),
 	}
 }
 

@@ -54,7 +54,7 @@ After a UX review, three parts:
    trimmed, Steam games by name), letter tiles until icons, "needs you" (i3's `urgent`) with
    `Ctrl+G`, "current", workspace badges, Tab walks the list under `-mode windows`,
    `Ctrl+1–9`, `Shift+Delete` closes (twice for a game). Ctrl not Alt: i3 often has Alt as $mod.
-   **Done, living with i3** (see [docs/i3.md](docs/i3.md)):
+   **Done, living with i3** (see [docs/i3.md](../i3.md)):
    - *One apptray at a time* (`internal/single`): the first listens on
      `$XDG_RUNTIME_DIR/apptray.sock`; a later launch sends its `-mode` and exits. The open
      one switches to that mode, or closes if it shows it already, so each key opens and

@@ -186,3 +186,97 @@ func TestDescribes(t *testing.T) {
 		}
 	}
 }
+
+func TestFuzzyScoreNeedsEveryLetterInOrder(t *testing.T) {
+	// The first version matched whenever the query's LAST letter started a
+	// word: "xyzf" found Firefox, "qqqs" found Steam.
+	for _, tt := range []struct {
+		query, target string
+		want          bool
+	}{
+		{"xyzf", "Firefox", false},
+		{"qqqs", "Steam", false},
+		{"ab", "b-a", false},
+		{"erif", "Firefox", false},
+		{"fire", "Firefox", true},
+		{"lof", "LibreOffice Writer", true},
+		{"FX", "firefox", true},
+		{"é", "Café", true},
+		{"ae", "Cafeteria", true}, // a poor match is still a match
+	} {
+		_, positions := FuzzyScore(tt.query, tt.target)
+		if got := positions != nil; got != tt.want {
+			t.Errorf("FuzzyScore(%q, %q) matched = %v, want %v", tt.query, tt.target, got, tt.want)
+		}
+		if got := FuzzyMatch(tt.query, tt.target); got != tt.want {
+			t.Errorf("FuzzyMatch(%q, %q) = %v, want %v", tt.query, tt.target, got, tt.want)
+		}
+	}
+}
+
+func TestFuzzyScoreFindsTheBestPlacement(t *testing.T) {
+	// Score takes the first c, o, d, e it meets, scattered over "Vscode
+	// Companion"; the best placement is the word "Code".
+	score, positions := FuzzyScore("code", "Visual Companion Code")
+	if want := []int{17, 18, 19, 20}; !slices.Equal(positions, want) {
+		t.Errorf("positions = %v, want %v", positions, want)
+	}
+	greedy, _ := Score("Visual Companion Code", "code")
+	if score <= greedy {
+		t.Errorf("best placement scored %d, no better than the first placement's %d", score, greedy)
+	}
+	// Never worse than Score: the first placement is one of those it tries.
+	for _, tt := range [][2]string{{"Firefox", "fx"}, {"GNU Image Manipulation Program", "gimp"}, {"LibreOffice Writer", "low"}, {"xterm", "x"}} {
+		best, _ := FuzzyScore(tt[1], tt[0])
+		first, _ := Score(tt[0], tt[1])
+		if best < first {
+			t.Errorf("FuzzyScore(%q, %q) = %d, below Score's %d", tt[1], tt[0], best, first)
+		}
+	}
+}
+
+func TestFuzzySearchRanksAndBoosts(t *testing.T) {
+	entries := []desktop.Entry{
+		entryWithLower(desktop.Entry{ID: "chromium", Name: "Chromium"}),
+		entryWithLower(desktop.Entry{ID: "code", Name: "Code"}),
+		entryWithLower(desktop.Entry{ID: "firefox", Name: "Firefox"}),
+		entryWithLower(desktop.Entry{ID: "qpwgraph", Name: "qpwgraph", Keywords: []string{"Patchbay"}}),
+	}
+	names := func(es []desktop.Entry) []string {
+		var out []string
+		for _, e := range es {
+			out = append(out, e.Name)
+		}
+		return out
+	}
+	if got := names(FuzzySearch("xyzf", entries, nil)); got != nil {
+		t.Errorf("xyzf found %v, want nothing", got)
+	}
+	if got := names(FuzzySearch("patch", entries, nil)); !slices.Equal(got, []string{"qpwgraph"}) {
+		t.Errorf("patch found %v, want qpwgraph by its keyword", got)
+	}
+	// "c": a tie on the name, settled by use.
+	boost := func(e desktop.Entry) int {
+		if e.ID == "code" {
+			return 5
+		}
+		return 0
+	}
+	if got := names(FuzzySearch("c", entries, boost)); len(got) < 2 || got[0] != "Code" {
+		t.Errorf("c with Code used = %v, want Code first", got)
+	}
+}
+
+func TestScoreWithoutAllocating(t *testing.T) {
+	// Score runs on every program on $PATH at every key after ">".
+	allocs := testing.AllocsPerRun(100, func() { scoreLower("gnu image manipulation program", "gimp") })
+	if allocs != 0 {
+		t.Errorf("scoreLower allocated %v times, want 0", allocs)
+	}
+	var m matcher
+	m.score("visual studio code", "code", false) // first use sizes the buffers
+	allocs = testing.AllocsPerRun(100, func() { m.score("visual studio code", "vsc", false) })
+	if allocs != 0 {
+		t.Errorf("matcher.score allocated %v times, want 0", allocs)
+	}
+}

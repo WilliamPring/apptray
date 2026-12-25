@@ -7,12 +7,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"apptray/internal/clipboard"
 	"apptray/internal/config"
 	"apptray/internal/desktop"
-	"apptray/internal/history"
 	"apptray/internal/launcher"
+	"apptray/internal/power"
 	"apptray/internal/single"
 	"apptray/internal/spawn"
 	"apptray/internal/store"
@@ -22,9 +24,13 @@ import (
 
 const version = "1.0.0"
 
+// started is as close to the process starting as Go code gets: package
+// variables are set before main runs. APPTRAY_TIMINGS counts from here.
+var started = time.Now()
+
 func main() {
 	versionFlag := flag.Bool("version", false, "print version and exit")
-	mode := flag.String("mode", "search", "start in: search, windows, browse, or run (Search with > typed)")
+	mode := flag.String("mode", "search", "start in: search, windows, browse, power, or run (Search with > typed)")
 	themeName := flag.String("theme", "", "try a built-in theme, ignoring [theme] in the config: "+strings.Join(config.ThemeNames(), ", "))
 	flag.Parse()
 
@@ -33,15 +39,17 @@ func main() {
 		fmt.Printf("apptray version %s\n", version)
 		os.Exit(0)
 	}
+	// APPTRAY_TIMINGS=1 prints where the time to open the window went.
+	clock := newTimings(os.Getenv("APPTRAY_TIMINGS") != "")
 
 	// A typo'd -mode silently opening Search is worse than an error.
 	tab, query, ok := launcher.ParseMode(*mode)
 	if !ok {
-		log.Fatalf("unknown -mode %q: want search, windows, browse or run", *mode)
+		log.Fatalf("unknown -mode %q: want search, windows, browse, power or run", *mode)
 	}
 
 	// One apptray at a time: if one is open, it gets this -mode and switches
-	// to it, or closes if it shows that mode already. Checked before scanning
+	// to it, or closes if it shows that mode already. Checked before reading
 	// anything, so the second press is quick.
 	inst, err := single.Claim(single.DefaultPath(), *mode)
 	switch {
@@ -55,8 +63,10 @@ func main() {
 	if inst != nil {
 		requests = inst.Requests
 	}
+	clock.mark("single instance")
 
-	// A missing config file is not an error: it means defaults.
+	// A missing config file is not an error: it means defaults. Read first,
+	// and on its own: it is tiny, and the GUI needs its theme to start.
 	cfg, err := config.Load(config.DefaultPath())
 	if err != nil {
 		log.Fatal(err)
@@ -72,66 +82,173 @@ func main() {
 		}
 		cfg.Theme = th
 	}
+	clock.mark("config")
 
-	// Pins and tags made on screen. Like the config, a missing file means
-	// nothing yet; a corrupt one is fatal rather than silently overwritten.
-	st, err := store.Load(store.DefaultPath())
-	if err != nil {
-		log.Fatalf("reading saved pins and tags: %v", err)
+	// The apps, the open windows and the saved pins are read in the
+	// background while the GUI toolkit starts up, which takes longer than
+	// all of them together: the window waits for whichever finishes last,
+	// not for their sum.
+	data := startLoading(cfg)
+	gui := ui.New(cfg.Theme)
+	clock.mark("GUI toolkit")
+	d := data.wait()
+	clock.mark("apps and windows")
+	clock.note(d.took)
+	if d.storeErr != nil {
+		// A corrupt state file is fatal rather than silently overwritten.
+		log.Fatalf("reading saved pins and tags: %v", d.storeErr)
+	}
+	if d.scanErr != nil {
+		log.Fatal(d.scanErr)
 	}
 
-	// Launch history for recent apps feature
-	home, err := os.UserHomeDir()
-	if err != nil {
-		log.Fatalf("getting home directory: %v", err)
-	}
-	histPath := filepath.Join(home, ".config", "apptray", "launch_history.json")
-	hist, err := history.NewLaunchHistory(histPath)
-	if err != nil {
-		log.Printf("apptray: loading launch history: %v (using empty)", err)
-		hist = &history.LaunchHistory{Records: []history.LaunchRecord{}}
+	// The programs on $PATH, for ">" commands: what dmenu_run offers. Thousands
+	// of files to look at, and only ">" needs them, so they are listed once
+	// the window is up; typing ">" before that waits for the list.
+	programs := sync.OnceValue(func() []string { return spawn.Programs(os.Getenv("PATH")) })
+	gui.OnShown = func() {
+		clock.mark("window shown")
+		clock.print()
+		go programs()
 	}
 
-	// Clipboard history for >clipboard command
-	clipPath := filepath.Join(home, ".config", "apptray", "clipboard_history.json")
-	clip := clipboard.NewClipboardHistory(clipPath)
+	model := launcher.Model{Entries: d.entries, Config: cfg, Store: d.store, Programs: programs,
+		Windows: d.windows, Power: d.power, Clipboard: d.clip}
+	res := gui.Run(model, tab, query, requests)
 
-	entries, err := desktop.Scan(desktop.DefaultDirs())
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	// The programs on $PATH, for ">" commands: what dmenu_run offers.
-	programs := spawn.Programs(os.Getenv("PATH"))
-
-	// The open windows, for Search and the Windows tab. Asked now, before
-	// apptray's own window exists, so the window you came from is the one
-	// marked focused. Outside i3 or sway there is no one to ask, and there
-	// are simply no windows to switch to.
-	windows, err := wm.List()
-	if err != nil {
-		log.Printf("apptray: no window switching: %v", err)
-	}
-
-	// i3 draws nothing over a fullscreen window but its own dialogs, so
-	// opened from a fullscreen game, apptray would be hidden behind it. Take
-	// the game out of fullscreen while apptray is open, and put it back
-	// afterwards unless that would cover what you chose (see
-	// Result.RestoreFullscreen).
-	game, fullscreen := wm.FocusedFullscreen(windows)
-	if fullscreen {
-		if err := wm.SetFullscreen(game.ID, wm.NotFullscreen); err != nil {
-			log.Printf("apptray: %v", err)
-			fullscreen = false
-		}
-	}
-
-	res := ui.Run(launcher.Model{Entries: entries, Config: cfg, Store: st, Programs: programs, Windows: windows, History: hist, Clipboard: clip}, tab, query, requests)
-
-	if fullscreen && res.RestoreFullscreen(game) {
+	if d.fullscreen && res.RestoreFullscreen(d.game) {
 		// Fails harmlessly if you closed the game from apptray.
-		if err := wm.SetFullscreen(game.ID, game.Fullscreen); err != nil {
+		if err := wm.SetFullscreen(d.game.ID, d.game.Fullscreen); err != nil {
 			log.Printf("apptray: %v", err)
 		}
 	}
 }
+
+// loaded is everything read from disk and from the window manager before
+// the window can show.
+type loaded struct {
+	store    *store.Store
+	storeErr error
+	clip     *clipboard.ClipboardHistory
+	power    []power.Action
+
+	entries []desktop.Entry
+	scanErr error
+
+	windows    []wm.Window
+	game       wm.Window // the fullscreen window apptray took out of fullscreen
+	fullscreen bool      // whether it did
+
+	took map[string]time.Duration // how long each part took, for APPTRAY_TIMINGS
+}
+
+type loading struct {
+	wg sync.WaitGroup
+	mu sync.Mutex
+	d  loaded
+}
+
+// startLoading reads, in parallel, what the window will show.
+func startLoading(cfg config.Config) *loading {
+	l := &loading{d: loaded{took: map[string]time.Duration{}}}
+	l.run("state", func(d *loaded) {
+		// Pins and tags made on screen. Like the config, a missing file means
+		// nothing yet.
+		st, err := store.Load(store.DefaultPath())
+		d.store, d.storeErr = st, err
+		if home, err := os.UserHomeDir(); err == nil {
+			d.clip = clipboard.NewClipboardHistory(filepath.Join(home, ".config", "apptray", "clipboard_history.json"))
+		}
+		d.power = power.Actions(power.Detect(), cfg.Power)
+	})
+	l.run("apps", func(d *loaded) {
+		d.entries, d.scanErr = desktop.Scan(desktop.DefaultDirs())
+	})
+	l.run("windows", func(d *loaded) {
+		// The open windows, for Search and the Windows tab. Asked before
+		// apptray's own window shows, so the window you came from is the one
+		// marked focused. Outside i3 or sway there is no one to ask, and there
+		// are simply no windows to switch to.
+		windows, err := wm.List()
+		if err != nil {
+			log.Printf("apptray: no window switching: %v", err)
+		}
+		d.windows = windows
+
+		// i3 draws nothing over a fullscreen window but its own dialogs, so
+		// opened from a fullscreen game, apptray would be hidden behind it.
+		// Take the game out of fullscreen while apptray is open, and put it
+		// back afterwards unless that would cover what you chose (see
+		// Result.RestoreFullscreen).
+		game, fullscreen := wm.FocusedFullscreen(windows)
+		if fullscreen {
+			if err := wm.SetFullscreen(game.ID, wm.NotFullscreen); err != nil {
+				log.Printf("apptray: %v", err)
+				fullscreen = false
+			}
+		}
+		d.game, d.fullscreen = game, fullscreen
+	})
+	return l
+}
+
+// run starts part in the background. Each part fills in its own fields of
+// loaded, so only the timings need the lock.
+func (l *loading) run(name string, part func(*loaded)) {
+	l.wg.Add(1)
+	go func() {
+		defer l.wg.Done()
+		t := time.Now()
+		part(&l.d)
+		l.mu.Lock()
+		l.d.took[name] = time.Since(t)
+		l.mu.Unlock()
+	}()
+}
+
+// wait blocks until every part has finished.
+func (l *loading) wait() loaded {
+	l.wg.Wait()
+	return l.d
+}
+
+// timings records how long each step of opening the window took, for
+// APPTRAY_TIMINGS=1: the evidence for, or against, a change being faster.
+type timings struct {
+	on    bool
+	last  time.Time
+	steps []string
+}
+
+func newTimings(on bool) *timings { return &timings{on: on, last: started} }
+
+// mark ends a step on the main goroutine: how long since the last mark.
+func (t *timings) mark(step string) {
+	if !t.on {
+		return
+	}
+	now := time.Now()
+	t.steps = append(t.steps, fmt.Sprintf("%s %s", step, ms(now.Sub(t.last))))
+	t.last = now
+}
+
+// note records how long the background parts took, each on its own.
+func (t *timings) note(took map[string]time.Duration) {
+	if !t.on {
+		return
+	}
+	var parts []string
+	for _, name := range []string{"apps", "windows", "state"} {
+		parts = append(parts, fmt.Sprintf("%s %s", name, ms(took[name])))
+	}
+	t.steps = append(t.steps, "(in the background: "+strings.Join(parts, ", ")+")")
+}
+
+func (t *timings) print() {
+	if !t.on {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "apptray: %s total: %s\n", ms(time.Since(started)), strings.Join(t.steps, " · "))
+}
+
+func ms(d time.Duration) string { return fmt.Sprintf("%.1fms", float64(d.Microseconds())/1000) }

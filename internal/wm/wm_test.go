@@ -1,7 +1,15 @@
 package wm
 
 import (
+	"encoding/binary"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -165,5 +173,94 @@ func TestParseTreeFollowsFocusOrder(t *testing.T) {
 	}
 	if want := []int64{11, 8, 9, 13}; !reflect.DeepEqual(ids, want) {
 		t.Errorf("parseTree order = %v, want %v", ids, want)
+	}
+}
+
+// fakeI3 listens like i3 on a socket of its own, answers GET_TREE with
+// tree and RUN_COMMAND with reply, and returns the commands it was sent so far.
+func fakeI3(t *testing.T, tree, reply string) func() []string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "i3") // short: a socket path has a length limit
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	path := filepath.Join(dir, "ipc.sock")
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	t.Setenv("SWAYSOCK", "")
+	t.Setenv("I3SOCK", path)
+	t.Setenv("PATH", "") // no i3-msg to fall back on: the socket must work
+
+	var mu sync.Mutex
+	var commands []string
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			header := make([]byte, 14)
+			if _, err := io.ReadFull(conn, header); err != nil || string(header[:6]) != "i3-ipc" {
+				conn.Close()
+				continue
+			}
+			payload := make([]byte, binary.NativeEndian.Uint32(header[6:]))
+			io.ReadFull(conn, payload)
+			typ := binary.NativeEndian.Uint32(header[10:])
+			answer := reply
+			if typ == msgGetTree {
+				answer = tree
+			} else {
+				mu.Lock()
+				commands = append(commands, string(payload))
+				mu.Unlock()
+			}
+			out := append([]byte("i3-ipc"), binary.NativeEndian.AppendUint32(nil, uint32(len(answer)))...)
+			out = binary.NativeEndian.AppendUint32(out, typ)
+			conn.Write(append(out, answer...))
+			conn.Close()
+		}
+	}()
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(commands)
+	}
+}
+
+func TestListOverTheSocket(t *testing.T) {
+	fakeI3(t, tree, "")
+	got, err := List()
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(got) != 5 || got[len(got)-1].ID != 8 {
+		t.Errorf("List = %+v, want five windows, the focused one (8) last", got)
+	}
+}
+
+func TestCommandsOverTheSocket(t *testing.T) {
+	sent := fakeI3(t, tree, `[{"success":true}]`)
+	if err := Focus(8); err != nil {
+		t.Fatalf("Focus: %v", err)
+	}
+	if err := BringHere(9); err != nil {
+		t.Fatalf("BringHere: %v", err)
+	}
+	want := []string{"[con_id=8] focus", "[con_id=9] move container to workspace current, focus"}
+	if got := sent(); !reflect.DeepEqual(got, want) {
+		t.Errorf("sent %q, want %q", got, want)
+	}
+}
+
+func TestCommandFailureIsReported(t *testing.T) {
+	fakeI3(t, tree, `[{"success":false,"error":"No window matches"}]`)
+	err := Close(99)
+	if err == nil || !strings.Contains(err.Error(), "No window matches") {
+		t.Errorf("Close = %v, want i3's own error", err)
 	}
 }

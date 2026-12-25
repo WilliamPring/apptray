@@ -2,9 +2,9 @@
 package search
 
 import (
-	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"apptray/internal/desktop"
 )
@@ -31,40 +31,43 @@ func Score(s, query string) (int, bool) {
 
 // scoreLower does the actual scoring on already-lowercased strings, to avoid
 // re-lowercasing when the caller already has the lowercased form (e.g. from
-// a precomputed field). This is an optimization for the launcher, which
-// lowercases entry names once at scan time.
+// a precomputed field). It allocates nothing: it runs on every program on
+// $PATH, at every keystroke after ">".
 func scoreLower(hay, q string) (int, bool) {
 	if len(q) == 0 {
 		return 0, true
 	}
-	hayR := []rune(hay)
-	qR := []rune(q)
-
 	score := 0
-	at := 0    // where in hay the next letter may start looking
-	prev := -2 // where the previous letter matched; -2 so it is never "adjacent"
-
-	for _, want := range qR {
+	at, atRune := 0, 0  // where in hay the next letter may start looking: bytes, runes
+	prev := -2          // the rune index the previous letter matched; -2 so it is never "adjacent"
+	before := rune(' ') // the rune before hay[at], for word starts: none counts as a boundary
+	for _, want := range q {
 		pos := -1
-		for i := at; i < len(hayR); i++ {
-			if hayR[i] == want {
-				pos = i
+		for at < len(hay) {
+			r, size := rune(hay[at]), 1
+			if r >= utf8.RuneSelf {
+				r, size = utf8.DecodeRuneInString(hay[at:])
+			}
+			if r == want {
+				pos = atRune
+				switch {
+				case pos == prev+1:
+					score += bonusConsecutive
+				case pos == 0 || isBoundary(before):
+					score += bonusWordStart
+				}
+				at, before = at+size, r
+				atRune++
 				break
 			}
+			at, before = at+size, r
+			atRune++
+			score -= penaltyGap // a letter skipped to find this one
 		}
 		if pos < 0 {
 			return 0, false // a letter the name does not have: not a match
 		}
-
-		switch {
-		case pos == prev+1:
-			score += bonusConsecutive
-		case pos == 0 || isBoundary(hayR[pos-1]):
-			score += bonusWordStart
-		}
-		score -= (pos - at) * penaltyGap
-
-		prev, at = pos, pos+1
+		prev = pos
 	}
 	return score, true
 }
@@ -111,22 +114,23 @@ func FilterBoosted(entries []desktop.Entry, query string, boost func(desktop.Ent
 	}
 
 	type hit struct {
-		entry desktop.Entry
+		entry int // index into entries: an Entry is too big to copy around
 		tier  int // 0: the name matched. 1: a description did.
 		score int
 	}
 
 	queryLower := strings.ToLower(strings.TrimSpace(query))
 	var hits []hit
-	for _, e := range entries {
+	for i := range entries {
+		e := &entries[i]
 		bonus := 0
 		if boost != nil {
-			bonus = boost(e)
+			bonus = boost(*e)
 		}
-		if score, ok := scoreLower(e.NameLower, queryLower); ok {
-			hits = append(hits, hit{e, 0, score + bonus})
-		} else if describedBy(e, query) {
-			hits = append(hits, hit{e, 1, bonus})
+		if score, ok := scoreLower(nameLower(e), queryLower); ok {
+			hits = append(hits, hit{i, 0, score + bonus})
+		} else if describesLower(e, queryLower) != "" {
+			hits = append(hits, hit{i, 1, bonus})
 		}
 	}
 
@@ -141,9 +145,18 @@ func FilterBoosted(entries []desktop.Entry, query string, boost func(desktop.Ent
 
 	out := make([]desktop.Entry, len(hits))
 	for i, h := range hits {
-		out[i] = h.entry
+		out[i] = entries[h.entry]
 	}
 	return out
+}
+
+// nameLower is e's lower-cased name: precomputed by desktop.ParseFile, and
+// worked out here for an Entry built by hand.
+func nameLower(e *desktop.Entry) string {
+	if e.NameLower == "" && e.Name != "" {
+		return strings.ToLower(e.Name)
+	}
+	return e.NameLower
 }
 
 // MatchEntry reports whether query finds e, by name or by description: the
@@ -155,10 +168,8 @@ func MatchEntry(e desktop.Entry, query string) bool {
 // describedBy reports whether query appears in one of the fields that say
 // what an app is rather than what it is called. See Describes.
 func describedBy(e desktop.Entry, query string) bool {
-	if strings.TrimSpace(query) == "" {
-		return true
-	}
-	return Describes(e, query) != ""
+	q := strings.ToLower(strings.TrimSpace(query))
+	return q == "" || describesLower(&e, q) != ""
 }
 
 // Describes returns the field of e that query appears in, among the ones
@@ -177,70 +188,102 @@ func Describes(e desktop.Entry, query string) string {
 	if q == "" {
 		return ""
 	}
-	fields := []string{e.GenericName, program(e.Exec)}
-	fields = append(fields, e.Keywords...)
-	fields = append(fields, e.Categories...)
-	for _, f := range fields {
-		if f != "" && strings.Contains(strings.ToLower(f), q) {
+	return describesLower(&e, q)
+}
+
+// describesLower is Describes for a query already trimmed and lower-cased.
+// It runs on every app at every keystroke, so it allocates nothing.
+func describesLower(e *desktop.Entry, q string) string {
+	if containsFold(e.GenericName, q) {
+		return e.GenericName
+	}
+	if p := e.ProgramName(); containsFold(p, q) {
+		return p
+	}
+	for _, f := range e.Keywords {
+		if containsFold(f, q) {
+			return f
+		}
+	}
+	for _, f := range e.Categories {
+		if containsFold(f, q) {
 			return f
 		}
 	}
 	return ""
 }
 
-// program is the name of the executable an Exec= line runs, without its
-// directory: "/usr/bin/code --new-window %F" gives "code".
-func program(execLine string) string {
-	argv, err := desktop.Command(execLine)
-	if err != nil {
-		return ""
+// containsFold reports whether lower-case q appears in s, ignoring case,
+// without lower-casing s into a new string when s is ASCII.
+func containsFold(s, q string) bool {
+	if q == "" || len(s) < len(q) {
+		return false
 	}
-	return filepath.Base(argv[0])
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return strings.Contains(strings.ToLower(s), q)
+		}
+	}
+	for i := 0; i+len(q) <= len(s); i++ {
+		j := 0
+		for j < len(q) && lowerASCII(s[i+j]) == q[j] {
+			j++
+		}
+		if j == len(q) {
+			return true
+		}
+	}
+	return false
 }
 
-// FuzzySearch performs fuzzy search on the entries using FuzzyScore.
-// Matches in two tiers like the original search:
-//   - Tier 0: fuzzy match on the app's Name
-//   - Tier 1: substring match on descriptions (generic name, keywords, categories, program name)
-// Returns entries sorted by tier then score, with alphabetical tiebreak.
-func FuzzySearch(query string, entries []desktop.Entry) []desktop.Entry {
+func lowerASCII(c byte) byte {
+	if 'A' <= c && c <= 'Z' {
+		return c + 'a' - 'A'
+	}
+	return c
+}
+
+// FuzzySearch is FilterBoosted with FuzzyScore in place of Score: each name
+// is scored by the best placement of the query's letters, not the first.
+// The tiers, the boost and the stable order are FilterBoosted's.
+func FuzzySearch(query string, entries []desktop.Entry, boost func(desktop.Entry) int) []desktop.Entry {
 	if strings.TrimSpace(query) == "" {
 		return entries
 	}
 
 	type hit struct {
-		entry desktop.Entry
+		entry int // index into entries
 		tier  int // 0: name matched, 1: description matched
 		score int
 	}
 
 	queryLower := strings.ToLower(strings.TrimSpace(query))
 	var hits []hit
-
-	for _, e := range entries {
-		// Tier 0: fuzzy match on name
-		if score, _ := FuzzyScore(queryLower, e.NameLower); score > 0 {
-			hits = append(hits, hit{e, 0, score})
-		} else if describedBy(e, query) {
-			// Tier 1: description match (same as original search)
-			hits = append(hits, hit{e, 1, 0})
+	var m matcher // reused for every name: no allocation per entry
+	for i := range entries {
+		e := &entries[i]
+		bonus := 0
+		if boost != nil {
+			bonus = boost(*e)
+		}
+		if score, ok := m.score(nameLower(e), queryLower, false); ok {
+			hits = append(hits, hit{i, 0, score + bonus})
+		} else if describesLower(e, queryLower) != "" {
+			hits = append(hits, hit{i, 1, bonus})
 		}
 	}
 
-	// Sort by tier (lower is better), then score (higher is better), then name
+	// Stable: equal scores keep desktop.Scan's alphabetical order.
 	slices.SortStableFunc(hits, func(a, b hit) int {
 		if a.tier != b.tier {
 			return a.tier - b.tier
 		}
-		if a.score != b.score {
-			return b.score - a.score
-		}
-		return strings.Compare(a.entry.NameLower, b.entry.NameLower)
+		return b.score - a.score
 	})
 
 	out := make([]desktop.Entry, len(hits))
 	for i, h := range hits {
-		out[i] = h.entry
+		out[i] = entries[h.entry]
 	}
 	return out
 }

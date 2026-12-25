@@ -1,4 +1,3 @@
-// Package search_ranking provides result ranking functionality for apptray's search.
 package search
 
 import (
@@ -22,17 +21,16 @@ func RankResults(query string, matches []desktop.Entry, frecencies map[string]fl
 
 	type rankedEntry struct {
 		entry     desktop.Entry
-		matchType int     // 0 = exact, 1 = prefix, 2 = fuzzy
+		matchType int // 0 = exact, 1 = prefix, 2 = fuzzy
 		frecency  float64
 	}
 
 	ranked := make([]rankedEntry, 0, len(matches))
 	queryLower := stringLower(query)
 
+	queryR := []rune(queryLower)
 	for _, e := range matches {
-		entryLower := stringLower(e.Name)
-		queryR := []rune(queryLower)
-		entryR := []rune(entryLower)
+		entryR := []rune(nameLower(&e))
 
 		var matchType int
 
@@ -90,9 +88,9 @@ func RankResults(query string, matches []desktop.Entry, frecencies map[string]fl
 		}
 
 		ranked = append(ranked, rankedEntry{
-			entry:    e,
+			entry:     e,
 			matchType: matchType,
-			frecency: frecency,
+			frecency:  frecency,
 		})
 	}
 

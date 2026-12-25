@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"bufio"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,12 +9,12 @@ import (
 
 // Entry is the small part of a .desktop file we care about.
 type Entry struct {
-	ID      string
-	Name    string
-	Exec    string
+	ID   string
+	Name string
+	Exec string
 	// NameLower is the lowercase version of Name, precomputed for search performance.
 	NameLower string
-	Comment string
+	Comment   string
 	// GenericName says what kind of app it is: "Web Browser" for Firefox,
 	// "PipeWire Graph" for qpwgraph. Searched, so you can find an app by
 	// what it does when you don't remember what it's called.
@@ -37,6 +36,28 @@ type Entry struct {
 	// manager when its window appears. Launch uses that to have i3 open it
 	// on the workspace you launched it from.
 	StartupNotify bool
+	// Program is the program Exec runs, without its folder: "code" for
+	// "/usr/bin/code --new-window %F". Worked out once, when the file is
+	// read, because search and window matching ask for it at every key.
+	Program string
+}
+
+// ProgramName is Program, worked out from Exec for an Entry built by hand.
+func (e *Entry) ProgramName() string {
+	if e.Program == "" && e.Exec != "" {
+		return programOf(e.Exec)
+	}
+	return e.Program
+}
+
+// programOf is the name of the program an Exec= line runs, without its
+// folder, or "" if there is none.
+func programOf(execLine string) string {
+	argv, err := Command(execLine)
+	if err != nil {
+		return ""
+	}
+	return filepath.Base(argv[0])
 }
 
 // ShouldShow reports whether this entry belongs in a launcher.
@@ -50,26 +71,43 @@ func (e Entry) ShouldShow() bool {
 
 // ParseFile reads one .desktop file and returns its [Desktop Entry] fields.
 func ParseFile(path string) (Entry, error) {
-	f, err := os.Open(path)
+	// One read for the whole file: a .desktop file is a few KB (tens with
+	// translations), and apptray reads a few hundred of them at every start.
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return Entry{}, err // missing/unreadable file: report it, don't panic
 	}
-	defer f.Close() // runs when ParseFile returns, however it returns
+	e := Parse(string(b))
+	e.ID = strings.TrimSuffix(filepath.Base(path), ".desktop")
+	return e, nil
+}
 
-	e := Entry{ID: strings.TrimSuffix(filepath.Base(path), ".desktop")}
+// Parse reads the [Desktop Entry] section of a .desktop file's contents.
+func Parse(data string) Entry {
+	var e Entry
 	inEntry := false // are we currently inside the [Desktop Entry] section?
 
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+	for len(data) > 0 {
+		line, rest, _ := strings.Cut(data, "\n")
+		data = rest
+
+		line = strings.TrimSpace(line)
 
 		// Skip blank lines and comments.
-		if line == "" || strings.HasPrefix(line, "#") {
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		// Translations ("Name[fr]=...") are most of a big file's lines and
+		// never wanted: skip them before any other work.
+		if eq := strings.IndexByte(line, '='); eq > 0 && line[0] != '[' && strings.IndexByte(line[:eq], '[') >= 0 {
 			continue
 		}
 
 		// A section header such as [Desktop Entry] or [Desktop Action new-window].
-		if strings.HasPrefix(line, "[") {
+		if line[0] == '[' {
+			if inEntry {
+				break // the spec puts [Desktop Entry] first; nothing after it is ours
+			}
 			inEntry = line == "[Desktop Entry]"
 			continue
 		}
@@ -83,40 +121,38 @@ func ParseFile(path string) (Entry, error) {
 		if !found {
 			continue
 		}
+		value = strings.TrimSpace(value)
 
-		// "Name[fr]" is a different key than "Name", so translations are skipped.
 		switch strings.TrimSpace(key) {
 		case "Name":
-			e.Name = strings.TrimSpace(value)
+			e.Name = value
 			e.NameLower = strings.ToLower(e.Name)
 		case "Exec":
-			e.Exec = strings.TrimSpace(value)
+			e.Exec = value
 		case "Comment":
-			e.Comment = strings.TrimSpace(value)
+			e.Comment = value
 		case "GenericName":
-			e.GenericName = strings.TrimSpace(value)
+			e.GenericName = value
 		case "Keywords":
 			e.Keywords = splitList(value)
 		case "StartupWMClass":
-			e.StartupWMClass = strings.TrimSpace(value)
+			e.StartupWMClass = value
 		case "Type":
-			e.Type = strings.TrimSpace(value)
+			e.Type = value
 		case "NoDisplay":
-			e.NoDisplay = strings.TrimSpace(value) == "true"
+			e.NoDisplay = value == "true"
 		case "Hidden":
-			e.Hidden = strings.TrimSpace(value) == "true"
+			e.Hidden = value == "true"
 		case "Terminal":
-			e.Terminal = strings.TrimSpace(value) == "true"
+			e.Terminal = value == "true"
 		case "StartupNotify":
-			e.StartupNotify = strings.TrimSpace(value) == "true"
+			e.StartupNotify = value == "true"
 		case "Categories":
 			e.Categories = splitList(value)
 		}
 	}
-
-	// Scan() returns false on both "end of file" and "read error".
-	// scanner.Err() tells them apart (nil means a normal end).
-	return e, scanner.Err()
+	e.Program = programOf(e.Exec)
+	return e
 }
 
 // splitList turns a desktop-file list such as "A;B;" into ["A" "B"]. The

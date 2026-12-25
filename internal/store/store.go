@@ -203,7 +203,7 @@ func (s *Store) Frecency(id string, now time.Time) float64 {
 	daysSinceLast := now.Sub(time.Unix(lastLaunch, 0)).Hours() / 24
 
 	// Apply formula: log(launch_count + 1) * exp(-days_since_last / 7)
-	return math.Log(launchCount + 1) * math.Exp(-daysSinceLast / 7)
+	return math.Log(launchCount+1) * math.Exp(-daysSinceLast/7)
 }
 
 // Frecencies computes the frecency score for every id in one pass. This is
@@ -223,7 +223,7 @@ func (s *Store) Frecencies(ids []string, now time.Time) map[string]float64 {
 func (s *Store) MostUsedApps(n int, now time.Time) []string {
 	// Collect all app IDs with their frecency scores
 	type appScore struct {
-		id      string
+		id       string
 		frecency float64
 	}
 	var apps []appScore

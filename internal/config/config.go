@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"apptray/internal/desktop"
+	"apptray/internal/power"
 )
 
 // Accepted values of the "tabs" setting: which edge the tab strip sits on.
@@ -67,8 +68,11 @@ type Config struct {
 	TabsAt         string // TabsBottom (default) or TabsTop
 	CloseOnUnfocus bool
 	Groups         map[string][]string // group name -> desktop file IDs
-	Keys           Keys                // the rebindable shortcuts, from [keys]
-	Theme          Theme               // colours, from [theme]
+	// Power holds the [power] lines: an action's key ("lock", "reboot"...)
+	// -> the command that does it, or "off" to hide it. See power.Actions.
+	Power map[string]string
+	Keys  Keys  // the rebindable shortcuts, from [keys]
+	Theme Theme // colours, from [theme]
 
 	// Warnings are problems Load worked around, such as a key binding it
 	// could not read. Not errors: a typo should never stop apptray opening.
@@ -80,21 +84,22 @@ type Config struct {
 // Default returns the config used when there is no file.
 func Default() Config {
 	return Config{
-		ThemeName:     "dark",
-		Layout:        "vertical",
-		Font:          "monospace",
-		FontSize:      14,
-		WindowStyle:   "popup",
-		SearchMode:    "fuzzy",
-		HistorySize:   50,
-		ClipSize:      100,
-		Position:      "top",
-		TabsAt:        TabsBottom,
-		CloseOnSelect: true,
+		ThemeName:      "dark",
+		Layout:         "vertical",
+		Font:           "monospace",
+		FontSize:       14,
+		WindowStyle:    "popup",
+		SearchMode:     "fuzzy",
+		HistorySize:    50,
+		ClipSize:       100,
+		Position:       "top",
+		TabsAt:         TabsBottom,
+		CloseOnSelect:  true,
 		CloseOnUnfocus: false,
-		Groups:        map[string][]string{},
-		Commands:      map[string]string{},
-		Keys:          DefaultKeys(),
+		Groups:         map[string][]string{},
+		Commands:       map[string]string{},
+		Power:          map[string]string{},
+		Keys:           DefaultKeys(),
 	}
 }
 
@@ -130,7 +135,8 @@ func Load(path string) (Config, error) {
 	// [theme]: the named theme, and the colours set on top of it. Kept apart
 	// and combined at the end, so "accent = ..." above "name = nord" still
 	// wins, whatever order the lines are in.
-	themeName, themeOver := "default", Theme{}
+	// themeName "" means no [theme] name: keep [settings] theme, or the default.
+	themeName, themeOver := "", Theme{}
 	n := 0 // line number, for warnings
 	warn := func(format string, args ...any) {
 		c.Warnings = append(c.Warnings, fmt.Sprintf("%s:%d: ", path, n)+fmt.Sprintf(format, args...))
@@ -246,6 +252,16 @@ func Load(path string) (Config, error) {
 			if value != "" {
 				c.Commands[key] = value
 			}
+		case "power":
+			k, ok := power.Canonical(key)
+			switch {
+			case !ok:
+				warn("[power] has no action %q (want %s)", key, strings.Join(power.Keys, ", "))
+			case value == "":
+				warn("[power] %s is empty: give it a command, or off to hide it", key)
+			default:
+				c.Power[k] = value
+			}
 		case "groups":
 			if ids := splitIDs(value); key != "" && len(ids) > 0 {
 				c.Groups[key] = append(c.Groups[key], ids...)
@@ -286,8 +302,9 @@ func Load(path string) (Config, error) {
 	if err := scanner.Err(); err != nil {
 		return Config{}, err
 	}
-	// Sync theme name from [theme] section if set
-	if themeName != "default" {
+	// [theme] name wins over [settings] theme. "default" is a real choice
+	// (Fyne's look, following the desktop), so "" is what means "not set".
+	if themeName != "" {
 		c.ThemeName = themeName
 	}
 	base, _ := LookupTheme(c.ThemeName)
