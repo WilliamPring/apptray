@@ -13,7 +13,7 @@ import (
 
 func TestStartLogsOutput(t *testing.T) {
 	// The child's own output has to land in the log, written by the child
-	// itself, so it survives apptray exiting right after Start returns.
+	// itself, so it survives workflow-orchestrator exiting right after Start returns.
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	if err := Start("echoer", Shell("echo out; echo err >&2")); err != nil {
 		t.Fatalf("Start: %v", err)
@@ -36,7 +36,7 @@ func TestStartLogsOutput(t *testing.T) {
 
 func TestStartReportsAMissingProgram(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	if err := Start("nope", []string{"apptray-no-such-program"}); err == nil {
+	if err := Start("nope", []string{"workflow-orchestrator-no-such-program"}); err == nil {
 		t.Error("expected an error for a program that does not exist")
 	}
 	if err := Start("empty", nil); err == nil {
@@ -101,7 +101,7 @@ func TestPrograms(t *testing.T) {
 	os.Mkdir(filepath.Join(second, "subdir"), 0o755)
 	os.Symlink(filepath.Join(second, "git"), filepath.Join(first, "g")) // links count
 
-	path := strings.Join([]string{first, "/apptray/no/such/dir", "", second}, string(os.PathListSeparator))
+	path := strings.Join([]string{first, "/workflow-orchestrator/no/such/dir", "", second}, string(os.PathListSeparator))
 	got := Programs(path)
 	if want := []string{"g", "git", "htop"}; !slices.Equal(got, want) {
 		t.Errorf("Programs = %q, want %q", got, want)
@@ -141,8 +141,8 @@ func TestStartHereFallsBackWithoutI3(t *testing.T) {
 	wmExec = func(string) error { return errors.New("no i3") }
 	t.Cleanup(func() { wmExec = wmExecReal })
 
-	// Started by apptray itself instead, so a missing program is an error.
-	if err := StartHere("nope", []string{"apptray-no-such-program"}); err == nil {
+	// Started by workflow-orchestrator itself instead, so a missing program is an error.
+	if err := StartHere("nope", []string{"workflow-orchestrator-no-such-program"}); err == nil {
 		t.Error("expected Start's error for a program that does not exist")
 	}
 }

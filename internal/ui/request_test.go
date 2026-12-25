@@ -6,8 +6,8 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
 
-	"apptray/internal/launcher"
-	"apptray/internal/store"
+	"workflow-orchestrator/internal/launcher"
+	"workflow-orchestrator/internal/store"
 )
 
 // openView is open, but hands back the whole view, for view.request.
@@ -15,7 +15,7 @@ func openView(t *testing.T, tab launcher.Tab, query string) (view, func() bool) 
 	t.Helper()
 	a := test.NewApp()
 	t.Cleanup(func() { test.NewApp() })
-	w := a.NewWindow("apptray")
+	w := a.NewWindow("workflow-orchestrator")
 	closed := false
 	w.SetOnClosed(func() { closed = true })
 	return build(w, demoModel(store.Memory()), tab, query), func() bool { return closed }

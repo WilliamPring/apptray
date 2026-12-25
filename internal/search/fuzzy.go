@@ -1,4 +1,4 @@
-// Package search provides fuzzy matching functionality for apptray.
+// Package search provides fuzzy matching functionality for workflow-orchestrator.
 package search
 
 import (

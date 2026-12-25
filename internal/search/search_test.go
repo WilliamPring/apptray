@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"apptray/internal/desktop"
+	"workflow-orchestrator/internal/desktop"
 )
 
 // entryWithLower creates a desktop.Entry with NameLower computed, as ParseFile would.

@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"apptray/internal/desktop"
-	"apptray/internal/store"
+	"workflow-orchestrator/internal/desktop"
+	"workflow-orchestrator/internal/store"
 )
 
 // generateEntries creates n fake app entries for benchmarking.

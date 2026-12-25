@@ -15,11 +15,11 @@ import (
 	fynedesktop "fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/test"
 
-	"apptray/internal/config"
-	"apptray/internal/desktop"
-	"apptray/internal/launcher"
-	"apptray/internal/store"
-	"apptray/internal/wm"
+	"workflow-orchestrator/internal/config"
+	"workflow-orchestrator/internal/desktop"
+	"workflow-orchestrator/internal/launcher"
+	"workflow-orchestrator/internal/store"
+	"workflow-orchestrator/internal/wm"
 )
 
 // TestDocs records the README's pictures: a GIF of each feature, a demo GIF
@@ -64,7 +64,7 @@ func TestDocs(t *testing.T) {
 			continue // follows the desktop, so it is "dark" or "light" here anyway
 		}
 		a.Settings().SetTheme(newTheme(th))
-		w := a.NewWindow("apptray")
+		w := a.NewWindow("workflow-orchestrator")
 		st := store.Memory()
 		st.TogglePin("code") // so the shot shows a star too
 		v := build(w, demoModel(st), launcher.TabSearch, "")
@@ -93,7 +93,7 @@ func (s *session) ctrl(name fyne.KeyName, cs int) {
 	s.hold(cs)
 }
 
-// clear empties the search box with Ctrl+U. Not Esc: that closes apptray.
+// clear empties the search box with Ctrl+U. Not Esc: that closes workflow-orchestrator.
 func (s *session) clear(cs int) { s.ctrl(fyne.KeyU, cs) }
 
 func (s *session) typing(text string, cs int) {
@@ -107,7 +107,7 @@ func (s *session) typing(text string, cs int) {
 // record plays script in a fresh window and writes what it showed to out.
 // A store in memory: recording must not touch your real pins.
 func record(t *testing.T, a fyne.App, out string, tab launcher.Tab, script func(*session)) {
-	w := a.NewWindow("apptray")
+	w := a.NewWindow("workflow-orchestrator")
 	defer w.Close()
 	v := build(w, demoModel(store.Memory()), tab, "")
 	w.Resize(fyne.NewSize(600, v.heightFor(8)))
@@ -122,7 +122,7 @@ func record(t *testing.T, a fyne.App, out string, tab launcher.Tab, script func(
 	t.Logf("wrote %s (%d frames)", out, len(s.rec.frames))
 }
 
-// windowsScript: apptray opened as a window switcher (-mode windows). The
+// windowsScript: workflow-orchestrator opened as a window switcher (-mode windows). The
 // app first, the title after it; a window that needs you is badged; Tab
 // walks the list as Alt-Tab does; typing filters by app or title.
 func windowsScript(s *session) {
@@ -196,15 +196,15 @@ func demoModel(st *store.Store) launcher.Model {
 			{ID: 1, Title: "Release notes - Mozilla Firefox", Class: "firefox", Workspace: "3"},
 			{ID: 2, Title: "nvim notes.md", Class: "Alacritty", Workspace: "2"},
 			{ID: 3, Title: "Friends List", Class: "steam", Workspace: "8", Urgent: true},
-			{ID: 4, Title: "README.md - apptray - Code", Class: "Code", Workspace: "1"},
+			{ID: 4, Title: "README.md - workflow-orchestrator - Code", Class: "Code", Workspace: "1"},
 			{ID: 5, Title: "Dota 2", Class: "steam_app_570", Workspace: "9"},
 			{ID: 6, Title: "Lo-fi beats to code to - Brave", Class: "Brave-browser", Workspace: "3"},
-			{ID: 7, Title: "~/repos/apptray - Alacritty", Class: "Alacritty", Workspace: "1", Focused: true},
+			{ID: 7, Title: "~/repos/workflow-orchestrator - Alacritty", Class: "Alacritty", Workspace: "1", Focused: true},
 		},
 	}
 }
 
-// demoApps is a believable menu, so the demo shows apptray rather than
+// demoApps is a believable menu, so the demo shows workflow-orchestrator rather than
 // whatever happens to be installed on the machine recording it.
 func demoApps() []desktop.Entry {
 	apps := []desktop.Entry{

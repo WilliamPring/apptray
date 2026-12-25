@@ -4,9 +4,9 @@ import (
 	"slices"
 	"strings"
 
-	"apptray/internal/desktop"
-	"apptray/internal/search"
-	"apptray/internal/wm"
+	"workflow-orchestrator/internal/desktop"
+	"workflow-orchestrator/internal/search"
+	"workflow-orchestrator/internal/wm"
 )
 
 // windowRows is the Windows tab: the open windows, and Enter switches to one.
@@ -94,7 +94,7 @@ func (m Model) appFor(class string) (desktop.Entry, bool) {
 
 // trimTitle drops a trailing " - App" from a window title, the way most apps
 // end theirs, when that last part names the app (by its name or class):
-// "README.md - apptray - Code" becomes "README.md - apptray". A title that is
+// "README.md - workflow-orchestrator - Code" becomes "README.md - workflow-orchestrator". A title that is
 // nothing but the app's name says nothing more, so it becomes "".
 func trimTitle(title, app, class string) string {
 	names := func(s string) bool {

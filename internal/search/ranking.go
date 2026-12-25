@@ -1,11 +1,11 @@
-// Package search_ranking provides result ranking functionality for apptray's search.
+// Package search_ranking provides result ranking functionality for workflow-orchestrator's search.
 package search
 
 import (
 	"slices"
 	"strings"
 
-	"apptray/internal/desktop"
+	"workflow-orchestrator/internal/desktop"
 )
 
 // RankResults sorts search results by:

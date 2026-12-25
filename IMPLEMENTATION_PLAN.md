@@ -12,7 +12,7 @@ All 7 planned features have been implemented. The implementation plan is maintai
 Track launched apps and display "Most Used" or "Recent" sections in the launcher UI.
 
 ### Architecture
-- Store recent launch history in `~/.config/apptray/launch_history.json` (new file)
+- Store recent launch history in `~/.config/workflow-orchestrator/launch_history.json` (new file)
 - Maintain a rolling list of the last 50 app launches (app name, executable, timestamp)
 - Provide a `recent` command or tab that shows frequently/recently used apps
 
@@ -114,8 +114,8 @@ Enhance the existing `windows` tab functionality in `internal/launcher/launcher.
 ```
 Windows:
 [Firefox] Firefox - about:blank
-[Terminal] apptray - bash
-[Code] src/apptray - VS Code
+[Terminal] workflow-orchestrator - bash
+[Code] src/workflow-orchestrator - VS Code
 ```
 
 ---
@@ -126,7 +126,7 @@ Windows:
 Track clipboard contents and provide history access via `>clipboard` command.
 
 ### Architecture
-- Store clipboard history in `~/.config/apptray/clipboard_history.json`
+- Store clipboard history in `~/.config/workflow-orchestrator/clipboard_history.json`
 - Monitor X11 clipboard using `xclip -selection clipboard -o` (or `xsel`)
 - Provide history via `>clipboard` command
 
@@ -211,7 +211,7 @@ Extend existing theme system to support loading from config file and runtime swi
 ### Implementation
 1. Update `internal/config/config.go`:
    - Add `Theme` field to `Config` struct
-   - Load/save theme name to `~/.config/apptray/config.json`
+   - Load/save theme name to `~/.config/workflow-orchestrator/config.json`
 
 2. Update `internal/config/theme.go`:
    - Add `GetTheme(name string) Theme` - load theme by name
@@ -250,7 +250,7 @@ Extend existing theme system to support loading from config file and runtime swi
 Add comprehensive settings file support for all launcher configuration.
 
 ### Architecture
-Centralize configuration in `~/.config/apptray/config.json` with sensible defaults.
+Centralize configuration in `~/.config/workflow-orchestrator/config.json` with sensible defaults.
 
 ### Implementation
 1. Update `internal/config/config.go` - add all settings:

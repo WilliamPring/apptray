@@ -1,4 +1,4 @@
-# apptray — a window switcher, app launcher and command runner for i3, in Go
+# workflow-orchestrator — a window switcher, app launcher and command runner for i3, in Go
 
 Goal: type a few letters, see matching installed apps, in a small window on Arch Linux.
 Steps 0–10 are done: search, launch on Enter or click, the mode tabs, pins, tags, themes,
@@ -55,22 +55,22 @@ After a UX review, three parts:
    `Ctrl+G`, "current", workspace badges, Tab walks the list under `-mode windows`,
    `Ctrl+1–9`, `Shift+Delete` closes (twice for a game). Ctrl not Alt: i3 often has Alt as $mod.
    **Done, living with i3** (see [docs/i3.md](docs/i3.md)):
-   - *One apptray at a time* (`internal/single`): the first listens on
-     `$XDG_RUNTIME_DIR/apptray.sock`; a later launch sends its `-mode` and exits. The open
+   - *One workflow-orchestrator at a time* (`internal/single`): the first listens on
+     `$XDG_RUNTIME_DIR/workflow-orchestrator.sock`; a later launch sends its `-mode` and exits. The open
      one switches to that mode, or closes if it shows it already, so each key opens and
      closes its own mode, as in rofi.
    - *Bring a window here*: `Ctrl+Enter` on a window runs
      `[con_id=N] move container to workspace current, focus` instead of going to it.
    - *Over fullscreen games*: i3 draws nothing over a fullscreen window, and rofi escapes
-     that by being override-redirect. apptray instead turns fullscreen off on the focused
+     that by being override-redirect. workflow-orchestrator instead turns fullscreen off on the focused
      window while open, and back on as it closes, unless what you chose is on that
      workspace (`ui.Result.RestoreFullscreen`).
    - *Its own window by class, not title*: GLFW copies the title into WM_CLASS, so the i3
-     rule is `[class="^apptray$"]` and a terminal titled "apptray" is left alone (`wm.Self`).
+     rule is `[class="^workflow-orchestrator$"]` and a terminal titled "workflow-orchestrator" is left alone (`wm.Self`).
    - *Apps open where you launched them*: an app with `StartupNotify=true` is started with
      `i3-msg exec`, so i3's startup notification puts its window on the workspace you
      launched it from (`spawn.StartHere`). Terminal apps, typed commands and sway are
-     started by apptray as before.
+     started by workflow-orchestrator as before.
 2. App icons; real power actions behind a confirm step, reachable from Search. **Done:** one
    rule for groups: config groups add to the category, like tags.
 3. README: an AUR PKGBUILD, a folded theme gallery, PLAN/GUIDE moved into `docs/`, and a
@@ -98,19 +98,19 @@ Confirmed environment: **X11 + i3** (main), possibly Wayland later.
 - Fyne talks X11 natively, and on Wayland (e.g. sway) it runs through XWayland, so one codebase covers both.
 - i3 will *tile* our window by default. Step 6 adds an i3 config snippet to make it a floating, centered, borderless popup bound to a key (like rofi):
   ```
-  for_window [title="apptray"] floating enable, border none, move position center
-  bindsym $mod+d exec --no-startup-id apptray
+  for_window [title="workflow-orchestrator"] floating enable, border none, move position center
+  bindsym $mod+d exec --no-startup-id workflow-orchestrator
   ```
 - Arch packages needed at step 5: `gcc libxcursor libxrandr libxinerama libxi mesa` (plus `libxxf86vm` if the build complains).
 
 ## Target layout (we grow into this, not up front)
 ```
-apptray/
+workflow-orchestrator/
   main.go               # wiring only
   internal/desktop/     # parse + scan .desktop files   (steps 1-2)
   internal/search/      # filtering/matching            (step 3)
   internal/ui/          # window                        (step 5)
-  internal/config/      # ~/.config/apptray/apptray.conf (step 8)
+  internal/config/      # ~/.config/workflow-orchestrator/workflow-orchestrator.conf (step 8)
   internal/launcher/    # what the list shows, per tab   (step 8)
 ```
 
@@ -178,7 +178,7 @@ second one — the user's copy should win, so the per-user dir must be scanned f
 ## 8.2 `internal/config` — user tags
 
 ### File format
-One file, `$XDG_CONFIG_HOME/apptray/apptray.conf` (fall back to `~/.config/...`).
+One file, `$XDG_CONFIG_HOME/workflow-orchestrator/workflow-orchestrator.conf` (fall back to `~/.config/...`).
 Same INI shape as a `.desktop` file, so you can reuse the parsing approach from step 1.
 
 ```ini
@@ -205,8 +205,8 @@ type Config struct {
 // Default returns the config used when there is no file.
 func Default() Config
 
-// DefaultPath returns $XDG_CONFIG_HOME/apptray/apptray.conf,
-// falling back to ~/.config/apptray/apptray.conf.
+// DefaultPath returns $XDG_CONFIG_HOME/workflow-orchestrator/workflow-orchestrator.conf,
+// falling back to ~/.config/workflow-orchestrator/workflow-orchestrator.conf.
 func DefaultPath() string
 
 // Load reads path. A file that does not exist returns Default() and a nil error;
@@ -360,7 +360,7 @@ An unrecognised `-mode` should be a clear `log.Fatalf`, not a silent fall back t
 
 This is what makes a dedicated i3 binding possible:
 ```
-bindsym $mod+shift+e exec --no-startup-id apptray -mode power
+bindsym $mod+shift+e exec --no-startup-id workflow-orchestrator -mode power
 ```
 
 ---

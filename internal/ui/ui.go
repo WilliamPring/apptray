@@ -12,14 +12,14 @@ import (
 	"fyne.io/fyne/v2/app"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
-	fynedesktop "fyne.io/fyne/v2/driver/desktop" // renamed: apptray has its own desktop package
+	fynedesktop "fyne.io/fyne/v2/driver/desktop" // renamed: workflow-orchestrator has its own desktop package
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
-	"apptray/internal/config"
-	"apptray/internal/launcher"
-	"apptray/internal/wm"
+	"workflow-orchestrator/internal/config"
+	"workflow-orchestrator/internal/launcher"
+	"workflow-orchestrator/internal/wm"
 )
 
 // searchEntry is a text entry that hands the navigation keys back to the
@@ -248,7 +248,7 @@ func (f fixedWidth) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 // fullscreen game back into fullscreen, unless that would hide what you
 // went for.
 type Result struct {
-	// Here is true when what you chose shows on the workspace apptray opened
+	// Here is true when what you chose shows on the workspace workflow-orchestrator opened
 	// on: a window brought here, an app started, a command run.
 	Here bool
 	// Window and Workspace are the window switched to, if you switched to
@@ -257,9 +257,9 @@ type Result struct {
 	Workspace string
 }
 
-// RestoreFullscreen reports whether game, the fullscreen window apptray
+// RestoreFullscreen reports whether game, the fullscreen window workflow-orchestrator
 // took out of fullscreen to show itself, should go back to fullscreen now
-// that apptray has closed. Yes when you closed apptray (Esc, clicking away,
+// that workflow-orchestrator has closed. Yes when you closed workflow-orchestrator (Esc, clicking away,
 // the key again), went back to the game, or switched to another workspace,
 // where the game waits fullscreen for you. No when what you chose is on the
 // game's workspace: fullscreen would cover it. Press $mod+f there yourself.
@@ -278,7 +278,7 @@ const visibleRows = 9
 
 // Run opens the launcher window on startTab, with startQuery already typed
 // into the search box, and blocks until it is closed. requests carries the
-// -mode of each apptray started while this one is open (see view.request);
+// -mode of each workflow-orchestrator started while this one is open (see view.request);
 // a nil channel never delivers. It returns how the launcher was left.
 func Run(m launcher.Model, startTab launcher.Tab, startQuery string, requests <-chan string) Result {
 	a := app.New()
@@ -308,7 +308,7 @@ type view struct {
 	input   *searchEntry // holds the focus and receives every key
 	list    *widget.List
 	content fyne.CanvasObject
-	// request handles another apptray key pressed while this one is open:
+	// request handles another workflow-orchestrator key pressed while this one is open:
 	// it switches to that -mode, or closes if it shows that mode already.
 	request func(mode string)
 	result  *Result // how it was left, filled in as it closes
@@ -344,8 +344,8 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 	result := &Result{}        // how the launcher was left, for Run to return
 	if n := len(cfg.Warnings); n > 0 {
 		// Load printed the details to stderr, which nobody sees when i3
-		// starts apptray. Say here that there is something to look at.
-		status = fmt.Sprintf("%d problem(s) in apptray.conf: run apptray in a terminal to see", n)
+		// starts workflow-orchestrator. Say here that there is something to look at.
+		status = fmt.Sprintf("%d problem(s) in workflow-orchestrator.conf: run workflow-orchestrator in a terminal to see", n)
 	}
 
 	// Declared ahead of their values because the closures below refer to
@@ -571,7 +571,7 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 			if err := run(); err != nil {
 				// Stay open and say why. Started from an i3 binding, stderr
 				// goes nowhere anyone will look, so the window says it too.
-				log.Printf("apptray: %v", err)
+				log.Printf("workflow-orchestrator: %v", err)
 				status = "Could not start: " + err.Error()
 				refresh()
 				return
@@ -638,7 +638,7 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 	}
 
 	// Ctrl+Enter: bring the selected window here, onto the workspace you
-	// opened apptray on, instead of going to it.
+	// opened workflow-orchestrator on, instead of going to it.
 	bringHere := func() {
 		item, ok := current()
 		if !ok || tagging != nil {
@@ -649,7 +649,7 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 			return
 		}
 		if err := item.Bring(); err != nil {
-			log.Printf("apptray: %v", err)
+			log.Printf("workflow-orchestrator: %v", err)
 			status = "Could not move: " + err.Error()
 			refreshKeep()
 			return
@@ -788,7 +788,7 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 		case s.Modifier == fyne.KeyModifierControl && s.KeyName == fyne.KeyU:
 			setQuery("") // clear the search box, as in a shell
 		// Ctrl, not Alt: many i3 setups make Alt the $mod key, and i3 takes
-		// $mod+1-9 (workspaces) before apptray would ever see them.
+		// $mod+1-9 (workspaces) before workflow-orchestrator would ever see them.
 		case s.Modifier == fyne.KeyModifierControl && s.KeyName == fyne.KeyG:
 			urgent() // "go to what needs you"
 		case s.Modifier == fyne.KeyModifierControl && tab == launcher.TabWindows && s.KeyName >= fyne.Key1 && s.KeyName <= fyne.Key9:
@@ -837,7 +837,7 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 		}
 	})
 
-	// Another apptray key while this one is open. $mod+Tab over Search goes
+	// Another workflow-orchestrator key while this one is open. $mod+Tab over Search goes
 	// to Windows; $mod+d over Search closes, so one key opens and closes.
 	// A mode counts as shown when the tab matches and so does whether a
 	// command is typed: Search with ">" is the run mode, not search.

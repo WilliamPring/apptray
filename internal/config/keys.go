@@ -46,7 +46,7 @@ func (s Shortcut) String() string {
 }
 
 // fyneReserved are the Ctrl+key combinations Fyne handles itself (undo,
-// redo, paste, copy, cut, select all). They never reach apptray, so binding
+// redo, paste, copy, cut, select all). They never reach workflow-orchestrator, so binding
 // one would silently do nothing.
 var fyneReserved = []string{"Z", "Y", "V", "C", "X", "A"}
 

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"apptray/internal/desktop"
+	"workflow-orchestrator/internal/desktop"
 )
 
 // How a match is scored. The numbers only matter relative to each other:
@@ -101,7 +101,7 @@ func Filter(entries []desktop.Entry, query string) []desktop.Entry {
 }
 
 // FilterBoosted is Filter with a bonus added to each match's score, within
-// its tier: how apptray ranks the apps you use above the ones you don't.
+// its tier: how workflow-orchestrator ranks the apps you use above the ones you don't.
 // Keep the bonus small next to Score's numbers, so it settles near-ties
 // ("c": the Code you open daily over Chromium) without overturning a much
 // better match. A nil boost is Filter.

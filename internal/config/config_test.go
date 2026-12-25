@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"testing"
 
-	"apptray/internal/desktop"
+	"workflow-orchestrator/internal/desktop"
 )
 
 // writeConf drops a config file in a directory that the test framework deletes
@@ -16,7 +16,7 @@ import (
 func writeConf(t *testing.T, content string) string {
 	t.Helper()
 
-	path := filepath.Join(t.TempDir(), "apptray.conf")
+	path := filepath.Join(t.TempDir(), "workflow-orchestrator.conf")
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatalf("writing the test config: %v", err)
 	}
@@ -72,7 +72,7 @@ Media = vlc;
 }
 
 func TestLoadIgnoresBadSettings(t *testing.T) {
-	// A typo in the config should never stop apptray from opening.
+	// A typo in the config should never stop workflow-orchestrator from opening.
 	path := writeConf(t, `
 [settings]
 theme = dracula
@@ -168,7 +168,7 @@ func TestDefaultPath(t *testing.T) {
 	t.Run("honours XDG_CONFIG_HOME", func(t *testing.T) {
 		t.Setenv("XDG_CONFIG_HOME", "/xdg")
 
-		want := filepath.Join("/xdg", "apptray", "apptray.conf")
+		want := filepath.Join("/xdg", "workflow-orchestrator", "workflow-orchestrator.conf")
 		if got := DefaultPath(); got != want {
 			t.Errorf("DefaultPath() = %q, want %q", got, want)
 		}
@@ -178,7 +178,7 @@ func TestDefaultPath(t *testing.T) {
 		t.Setenv("XDG_CONFIG_HOME", "")
 		t.Setenv("HOME", "/home/tester")
 
-		want := filepath.Join("/home/tester", ".config", "apptray", "apptray.conf")
+		want := filepath.Join("/home/tester", ".config", "workflow-orchestrator", "workflow-orchestrator.conf")
 		if got := DefaultPath(); got != want {
 			t.Errorf("DefaultPath() = %q, want %q", got, want)
 		}
@@ -433,7 +433,7 @@ func TestSaveAndReload(t *testing.T) {
 	c.Commands["reboot"] = "systemctl reboot"
 
 	// Save it
-	path := filepath.Join(t.TempDir(), "apptray", "config", "saved.conf")
+	path := filepath.Join(t.TempDir(), "workflow-orchestrator", "config", "saved.conf")
 	if err := Save(path, c); err != nil {
 		t.Fatalf("Save returned error: %v", err)
 	}

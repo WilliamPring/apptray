@@ -19,7 +19,7 @@ type Window struct {
 	Title     string // "README.md - Code"
 	Class     string // the app: X11 WM_CLASS ("Code"), or a Wayland app_id under sway
 	Workspace string // "1", "web", or "scratchpad"
-	Focused   bool   // the window that had focus when apptray asked
+	Focused   bool   // the window that had focus when workflow-orchestrator asked
 	Urgent    bool   // it wants your attention: a message, a finished download
 	// Fullscreen is NotFullscreen, or how the window is fullscreen: over its
 	// own monitor (the usual $mod+f), or over every monitor.
@@ -37,7 +37,7 @@ const (
 
 // FocusedFullscreen is the window you were in, if it is fullscreen. i3
 // draws nothing over a fullscreen window except its own dialogs, so
-// apptray's window would open hidden behind it.
+// workflow-orchestrator's window would open hidden behind it.
 func FocusedFullscreen(windows []Window) (Window, bool) {
 	for _, w := range windows {
 		if w.Focused && w.Fullscreen != NotFullscreen {
@@ -70,12 +70,12 @@ func fullscreenCommand(id int64, mode Fullscreen) string {
 	return fmt.Sprintf("[con_id=%d] fullscreen %s", id, arg)
 }
 
-// Self is apptray's X11 window class, which the i3 rule matches on and
+// Self is workflow-orchestrator's X11 window class, which the i3 rule matches on and
 // which List leaves out. Fyne sets no class of its own, so GLFW copies the
 // window's title into it: the title ui.Run gives the window must stay Self.
 // Unlike a title, a class is fixed by the program: a terminal whose title
-// happens to be "apptray" still has class Alacritty.
-const Self = "apptray"
+// happens to be "workflow-orchestrator" still has class Alacritty.
+const Self = "workflow-orchestrator"
 
 // msgCommand is i3-msg, or swaymsg under sway: sway sets $SWAYSOCK, and its
 // i3-msg, if installed at all, would talk to the wrong socket.
@@ -89,7 +89,7 @@ func msgCommand() string {
 // List returns the open windows, most recently used first, except for the
 // focused window, which comes last: it is the one you were just in, so the
 // one you least likely want to switch to. The first window is therefore the
-// one before it, as with Alt-Tab. apptray's own windows (class Self) are
+// one before it, as with Alt-Tab. workflow-orchestrator's own windows (class Self) are
 // left out, so the launcher never lists itself.
 //
 // It returns an error when no i3 or sway is running to ask.
@@ -118,7 +118,7 @@ func Focus(id int64) error {
 // BringHere moves the window with i3 container id onto the workspace you
 // are on, and focuses it there: the opposite of Focus, which takes you to
 // the window. "current" is the workspace of whatever has focus, which is
-// apptray's own window, floating over the workspace you opened it on.
+// workflow-orchestrator's own window, floating over the workspace you opened it on.
 // A scratchpad window comes out of hiding, still floating.
 func BringHere(id int64) error {
 	out, err := exec.Command(msgCommand(), bringHereCommand(id)).CombinedOutput()

@@ -10,13 +10,13 @@ import (
 	"strings"
 	"time"
 
-	"apptray/internal/clipboard"
-	"apptray/internal/config"
-	"apptray/internal/desktop"
-	"apptray/internal/history"
-	"apptray/internal/search"
-	"apptray/internal/store"
-	"apptray/internal/wm"
+	"workflow-orchestrator/internal/clipboard"
+	"workflow-orchestrator/internal/config"
+	"workflow-orchestrator/internal/desktop"
+	"workflow-orchestrator/internal/history"
+	"workflow-orchestrator/internal/search"
+	"workflow-orchestrator/internal/store"
+	"workflow-orchestrator/internal/wm"
 )
 
 // Kind says what a row is, for the one thing the UI draws differently: the
@@ -54,7 +54,7 @@ type Item struct {
 	// Windows only.
 	Window    int64        // the window's id, so the UI can drop a row it closed
 	Workspace string       // where it is: "3", "web", "scratchpad"
-	Current   bool         // the window you were in when apptray opened
+	Current   bool         // the window you were in when workflow-orchestrator opened
 	Urgent    bool         // it wants your attention
 	Close     func() error // closes the window
 	Bring     func() error // Ctrl+Enter: moves the window onto your workspace
@@ -376,12 +376,12 @@ func (m Model) appItem(e desktop.Entry, query string) Item {
 			now := time.Now()
 			// Record launch in store for frecency scoring
 			if err := m.Store.RecordLaunch(e.ID, now); err != nil {
-				log.Printf("apptray: saving launch history: %v", err)
+				log.Printf("workflow-orchestrator: saving launch history: %v", err)
 			}
 			// Also record in launch history for recent apps
 			if m.History != nil {
 				if err := m.History.Append(e.ID, e.Exec); err != nil {
-					log.Printf("apptray: saving launch history: %v", err)
+					log.Printf("workflow-orchestrator: saving launch history: %v", err)
 				}
 			}
 			return nil

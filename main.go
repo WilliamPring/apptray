@@ -8,16 +8,16 @@ import (
 	"path/filepath"
 	"strings"
 
-	"apptray/internal/clipboard"
-	"apptray/internal/config"
-	"apptray/internal/desktop"
-	"apptray/internal/history"
-	"apptray/internal/launcher"
-	"apptray/internal/single"
-	"apptray/internal/spawn"
-	"apptray/internal/store"
-	"apptray/internal/ui"
-	"apptray/internal/wm"
+	"workflow-orchestrator/internal/clipboard"
+	"workflow-orchestrator/internal/config"
+	"workflow-orchestrator/internal/desktop"
+	"workflow-orchestrator/internal/history"
+	"workflow-orchestrator/internal/launcher"
+	"workflow-orchestrator/internal/single"
+	"workflow-orchestrator/internal/spawn"
+	"workflow-orchestrator/internal/store"
+	"workflow-orchestrator/internal/ui"
+	"workflow-orchestrator/internal/wm"
 )
 
 const version = "1.0.0"
@@ -30,7 +30,7 @@ func main() {
 
 	// Print version and exit if -version flag is set
 	if *versionFlag {
-		fmt.Printf("apptray version %s\n", version)
+		fmt.Printf("workflow-orchestrator version %s\n", version)
 		os.Exit(0)
 	}
 
@@ -40,13 +40,13 @@ func main() {
 		log.Fatalf("unknown -mode %q: want search, windows, browse or run", *mode)
 	}
 
-	// One apptray at a time: if one is open, it gets this -mode and switches
+	// One workflow-orchestrator at a time: if one is open, it gets this -mode and switches
 	// to it, or closes if it shows that mode already. Checked before scanning
 	// anything, so the second press is quick.
 	inst, err := single.Claim(single.DefaultPath(), *mode)
 	switch {
 	case err != nil:
-		log.Printf("apptray: %v (a second press will open a second apptray)", err)
+		log.Printf("workflow-orchestrator: %v (a second press will open a second workflow-orchestrator)", err)
 	case inst == nil:
 		return // the open one has the request
 	}
@@ -85,15 +85,15 @@ func main() {
 	if err != nil {
 		log.Fatalf("getting home directory: %v", err)
 	}
-	histPath := filepath.Join(home, ".config", "apptray", "launch_history.json")
+	histPath := filepath.Join(home, ".config", "workflow-orchestrator", "launch_history.json")
 	hist, err := history.NewLaunchHistory(histPath)
 	if err != nil {
-		log.Printf("apptray: loading launch history: %v (using empty)", err)
+		log.Printf("workflow-orchestrator: loading launch history: %v (using empty)", err)
 		hist = &history.LaunchHistory{Records: []history.LaunchRecord{}}
 	}
 
 	// Clipboard history for >clipboard command
-	clipPath := filepath.Join(home, ".config", "apptray", "clipboard_history.json")
+	clipPath := filepath.Join(home, ".config", "workflow-orchestrator", "clipboard_history.json")
 	clip := clipboard.NewClipboardHistory(clipPath)
 
 	entries, err := desktop.Scan(desktop.DefaultDirs())
@@ -105,23 +105,23 @@ func main() {
 	programs := spawn.Programs(os.Getenv("PATH"))
 
 	// The open windows, for Search and the Windows tab. Asked now, before
-	// apptray's own window exists, so the window you came from is the one
+	// workflow-orchestrator's own window exists, so the window you came from is the one
 	// marked focused. Outside i3 or sway there is no one to ask, and there
 	// are simply no windows to switch to.
 	windows, err := wm.List()
 	if err != nil {
-		log.Printf("apptray: no window switching: %v", err)
+		log.Printf("workflow-orchestrator: no window switching: %v", err)
 	}
 
 	// i3 draws nothing over a fullscreen window but its own dialogs, so
-	// opened from a fullscreen game, apptray would be hidden behind it. Take
-	// the game out of fullscreen while apptray is open, and put it back
+	// opened from a fullscreen game, workflow-orchestrator would be hidden behind it. Take
+	// the game out of fullscreen while workflow-orchestrator is open, and put it back
 	// afterwards unless that would cover what you chose (see
 	// Result.RestoreFullscreen).
 	game, fullscreen := wm.FocusedFullscreen(windows)
 	if fullscreen {
 		if err := wm.SetFullscreen(game.ID, wm.NotFullscreen); err != nil {
-			log.Printf("apptray: %v", err)
+			log.Printf("workflow-orchestrator: %v", err)
 			fullscreen = false
 		}
 	}
@@ -129,9 +129,9 @@ func main() {
 	res := ui.Run(launcher.Model{Entries: entries, Config: cfg, Store: st, Programs: programs, Windows: windows, History: hist, Clipboard: clip}, tab, query, requests)
 
 	if fullscreen && res.RestoreFullscreen(game) {
-		// Fails harmlessly if you closed the game from apptray.
+		// Fails harmlessly if you closed the game from workflow-orchestrator.
 		if err := wm.SetFullscreen(game.ID, game.Fullscreen); err != nil {
-			log.Printf("apptray: %v", err)
+			log.Printf("workflow-orchestrator: %v", err)
 		}
 	}
 }

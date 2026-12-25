@@ -3,7 +3,7 @@ package ui
 import (
 	"testing"
 
-	"apptray/internal/wm"
+	"workflow-orchestrator/internal/wm"
 )
 
 func TestRestoreFullscreen(t *testing.T) {
