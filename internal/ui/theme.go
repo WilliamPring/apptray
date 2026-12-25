@@ -9,7 +9,7 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
-	"workflow-orchestrator/internal/config"
+	"apptray/internal/config"
 )
 
 // appTheme is Fyne's own theme with the colours from [theme] laid over it.

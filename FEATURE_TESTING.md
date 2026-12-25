@@ -1,49 +1,49 @@
 # AppTray Feature Testing Guide
 
-Build first: `go build -o workflow-orchestrator .`
+Build first: `go build -o apptray .`
 
 ## Basic Features
 
 ### Version
 ```bash
-./workflow-orchestrator -version
-# Expected: "workflow-orchestrator version 1.0.0"
+./apptray -version
+# Expected: "apptray version 1.0.0"
 ```
 
 ### Default Mode (Search)
 ```bash
-./workflow-orchestrator
+./apptray
 # Opens launcher with search box ready
 ```
 
 ### Run Command Mode
 ```bash
-./workflow-orchestrator -mode run
+./apptray -mode run
 # Opens with ">" already typed, ready for commands
 ```
 
 ### Windows Switching
 ```bash
-./workflow-orchestrator -mode windows
+./apptray -mode windows
 # Shows all open windows
 ```
 
 ### Browse Categories
 ```bash
-./workflow-orchestrator -mode browse
+./apptray -mode browse
 # Shows app categories
 ```
 
 ## Search Features
 
 ### Fuzzy Search
-1. Open workflow-orchestrator: `./workflow-orchestrator`
+1. Open apptray: `./apptray`
 2. Type: `ff` (should match "Firefox" even without exact prefix)
 3. Type: `te` (should match "Terminal" or "Text Editor")
 4. Type: `sl` (should match "Slack")
 
 ### Power Actions (Commands)
-1. Open workflow-orchestrator
+1. Open apptray
 2. Type: `>htop`
 3. Press Enter (should run htop in terminal)
 
@@ -51,7 +51,7 @@ Build first: `go build -o workflow-orchestrator .`
 
 ### Switch Windows
 1. Open multiple apps (Firefox, Terminal, etc.)
-2. Open workflow-orchestrator in windows mode: `./workflow-orchestrator -mode windows`
+2. Open apptray in windows mode: `./apptray -mode windows`
 3. Use arrow keys to select window
 4. Enter switches to that window
 
@@ -73,7 +73,7 @@ Build first: `go build -o workflow-orchestrator .`
 4. App is tagged and appears in that group in Browse mode
 
 ### Browse Categories
-1. Tab to Browse tab (or `./workflow-orchestrator -mode browse`)
+1. Tab to Browse tab (or `./apptray -mode browse`)
 2. See all categories (Internet, Development, etc.)
 3. Enter on a category to browse its apps
 
@@ -82,15 +82,15 @@ Build first: `go build -o workflow-orchestrator .`
 ### Switch Themes
 Try different built-in themes:
 ```bash
-./workflow-orchestrator -theme dark
-./workflow-orchestrator -theme light
-./workflow-orchestrator -theme tokyo-night
-./workflow-orchestrator -theme gruvbox
-./workflow-orchestrator -theme nord
+./apptray -theme dark
+./apptray -theme light
+./apptray -theme tokyo-night
+./apptray -theme gruvbox
+./apptray -theme nord
 ```
 
 ### Custom Theme in Config
-Edit `~/.config/workflow-orchestrator/workflow-orchestrator.conf`:
+Edit `~/.config/apptray/apptray.conf`:
 ```ini
 [theme]
 name = tokyo-night
@@ -104,7 +104,7 @@ accent = #7aa2f7
 ## Configuration Features
 
 ### Config File Location
-`~/.config/workflow-orchestrator/workflow-orchestrator.conf`
+`~/.config/apptray/apptray.conf`
 
 ### Settings
 ```ini
@@ -136,7 +136,7 @@ shutdown = shutdown now
 
 ### Manual Test
 1. Copy something: `echo "test123" | xclip -selection clipboard`
-2. Open workflow-orchestrator
+2. Open apptray
 3. Tab to clipboard tab
 4. See clipboard history with entries
 
@@ -152,8 +152,8 @@ echo "test" | xclip -selection clipboard -i
 ## Recent Apps (Feature 2)
 
 ### Track Recent Apps
-1. Launch some apps through workflow-orchestrator
-2. Open workflow-orchestrator again
+1. Launch some apps through apptray
+2. Open apptray again
 3. Recent apps appear at the top of the list
 
 ### Most Used Apps
@@ -163,7 +163,7 @@ Apps you use frequently rank higher in search results.
 
 ### Switch Between Windows
 1. Open multiple apps
-2. Open workflow-orchestrator in windows mode
+2. Open apptray in windows mode
 3. Select window, Enter to switch
 
 ### Close Window

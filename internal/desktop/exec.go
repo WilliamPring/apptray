@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"workflow-orchestrator/internal/spawn"
+	"apptray/internal/spawn"
 )
 
 // fieldCodes are the %-placeholders the desktop entry spec allows in Exec=.
@@ -84,7 +84,7 @@ func Command(execLine string) ([]string, error) {
 }
 
 // Launch starts the app and returns as soon as it has been handed to the OS.
-// It does not wait for the app to finish — workflow-orchestrator is about to close.
+// It does not wait for the app to finish — apptray is about to close.
 //
 // An app marked Terminal=true (htop, nvim) draws in a terminal and has no
 // window of its own, so it is started inside one; otherwise it would run

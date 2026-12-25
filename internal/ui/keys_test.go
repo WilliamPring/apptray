@@ -6,7 +6,7 @@ import (
 	"fyne.io/fyne/v2"
 	fynedesktop "fyne.io/fyne/v2/driver/desktop"
 
-	"workflow-orchestrator/internal/config"
+	"apptray/internal/config"
 )
 
 func TestPressed(t *testing.T) {

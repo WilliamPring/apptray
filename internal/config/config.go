@@ -1,4 +1,4 @@
-// Package config reads ~/.config/workflow-orchestrator/workflow-orchestrator.conf and answers the only
+// Package config reads ~/.config/apptray/apptray.conf and answers the only
 // question the rest of the program asks of it: what groups does this app
 // belong to?
 package config
@@ -13,7 +13,7 @@ import (
 	"slices"
 	"strings"
 
-	"workflow-orchestrator/internal/desktop"
+	"apptray/internal/desktop"
 )
 
 // Accepted values of the "tabs" setting: which edge the tab strip sits on.
@@ -47,7 +47,7 @@ var friendly = map[string]string{
 	"Utility":          "Utilities",
 }
 
-// Config is the parsed contents of workflow-orchestrator.conf.
+// Config is the parsed contents of apptray.conf.
 type Config struct {
 	ThemeName     string // theme name from [theme] name = ...
 	Layout        string // "horizontal" | "vertical"
@@ -71,7 +71,7 @@ type Config struct {
 	Theme          Theme               // colours, from [theme]
 
 	// Warnings are problems Load worked around, such as a key binding it
-	// could not read. Not errors: a typo should never stop workflow-orchestrator opening.
+	// could not read. Not errors: a typo should never stop apptray opening.
 	// But silently ignoring a binding leaves you wondering why the key does
 	// nothing, so main prints them.
 	Warnings []string
@@ -98,18 +98,18 @@ func Default() Config {
 	}
 }
 
-// DefaultPath returns $XDG_CONFIG_HOME/workflow-orchestrator/workflow-orchestrator.conf, falling back to
-// ~/.config/workflow-orchestrator/workflow-orchestrator.conf. It returns "" if neither can be determined,
+// DefaultPath returns $XDG_CONFIG_HOME/apptray/apptray.conf, falling back to
+// ~/.config/apptray/apptray.conf. It returns "" if neither can be determined,
 // which Load treats the same as a missing file.
 func DefaultPath() string {
 	if dir := os.Getenv("XDG_CONFIG_HOME"); dir != "" {
-		return filepath.Join(dir, "workflow-orchestrator", "workflow-orchestrator.conf")
+		return filepath.Join(dir, "apptray", "apptray.conf")
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, ".config", "workflow-orchestrator", "workflow-orchestrator.conf")
+	return filepath.Join(home, ".config", "apptray", "apptray.conf")
 }
 
 // Load reads path. A file that does not exist is not an error: a fresh install
@@ -162,7 +162,7 @@ func Load(path string) (Config, error) {
 		switch section {
 		case "settings":
 			// Unknown keys, and unknown values for known keys, are ignored
-			// rather than fatal: a typo should never stop workflow-orchestrator opening.
+			// rather than fatal: a typo should never stop apptray opening.
 			switch strings.ToLower(key) {
 			case "tabs":
 				if v := strings.ToLower(value); v == TabsTop || v == TabsBottom {

@@ -1,10 +1,10 @@
-// Package store keeps what workflow-orchestrator learns as you use it: the apps you pin,
+// Package store keeps what apptray learns as you use it: the apps you pin,
 // the tags you add from the window, the commands you run and when you last
 // launched each app.
 //
-// It is deliberately separate from internal/config. workflow-orchestrator.conf is yours: you
-// write it by hand, and workflow-orchestrator never rewrites it, so your comments and order
-// survive. This file is workflow-orchestrator's: it is machine-written, saved after every
+// It is deliberately separate from internal/config. apptray.conf is yours: you
+// write it by hand, and apptray never rewrites it, so your comments and order
+// survive. This file is apptray's: it is machine-written, saved after every
 // change, and lives under $XDG_STATE_HOME, the XDG home for exactly this kind
 // of data.
 package store
@@ -32,7 +32,7 @@ type Store struct {
 }
 
 // data is the on-disk shape. Tags maps group -> app IDs, the same shape as
-// [groups] in workflow-orchestrator.conf, so the two read alike.
+// [groups] in apptray.conf, so the two read alike.
 type data struct {
 	Pins []string            `json:"pins,omitempty"`
 	Tags map[string][]string `json:"tags,omitempty"`
@@ -51,8 +51,8 @@ const maxLaunches = 10
 // end, so the file and the command list stay short.
 const maxRuns = 50
 
-// DefaultPath returns $XDG_STATE_HOME/workflow-orchestrator/state.json, falling back to
-// ~/.local/state/workflow-orchestrator/state.json, or "" if neither can be determined.
+// DefaultPath returns $XDG_STATE_HOME/apptray/state.json, falling back to
+// ~/.local/state/apptray/state.json, or "" if neither can be determined.
 func DefaultPath() string {
 	dir := os.Getenv("XDG_STATE_HOME")
 	if dir == "" {
@@ -62,7 +62,7 @@ func DefaultPath() string {
 		}
 		dir = filepath.Join(home, ".local", "state")
 	}
-	return filepath.Join(dir, "workflow-orchestrator", "state.json")
+	return filepath.Join(dir, "apptray", "state.json")
 }
 
 // Memory returns an empty store that never touches the disk. Tests use it.
@@ -181,7 +181,7 @@ func (s *Store) RecordLaunch(id string, now time.Time) error {
 // Frecency scores how much id is used using the formula:
 // log(launch_count + 1) * exp(-days_since_last / 7)
 // This gives higher scores to apps that are both frequently used and recently used.
-// 0 means never launched from workflow-orchestrator.
+// 0 means never launched from apptray.
 func (s *Store) Frecency(id string, now time.Time) float64 {
 	times := s.data.Launches[id]
 	if len(times) == 0 {

@@ -1,4 +1,4 @@
-module workflow-orchestrator
+module apptray
 
 go 1.22.0
 

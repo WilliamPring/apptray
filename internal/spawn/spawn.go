@@ -1,5 +1,5 @@
 // Package spawn starts programs the way a launcher must: detached from
-// workflow-orchestrator, which closes straight after, with their output kept in a log.
+// apptray, which closes straight after, with their output kept in a log.
 // Desktop apps and typed commands both start here.
 package spawn
 
@@ -13,11 +13,11 @@ import (
 	"syscall"
 	"time"
 
-	"workflow-orchestrator/internal/wm"
+	"apptray/internal/wm"
 )
 
 // Start runs argv and returns as soon as it has been handed to the OS. It
-// does not wait for the program to finish; workflow-orchestrator is about to close. label
+// does not wait for the program to finish; apptray is about to close. label
 // names the program in the log ("firefox", "run").
 func Start(label string, argv []string) error {
 	if len(argv) == 0 {
@@ -26,12 +26,12 @@ func Start(label string, argv []string) error {
 	cmd := exec.Command(argv[0], argv[1:]...)
 
 	// Send the program's output to a log file instead of /dev/null. One that
-	// starts and then dies at once never gives workflow-orchestrator an error to show, so
+	// starts and then dies at once never gives apptray an error to show, so
 	// this file is the only place left to find out why.
 	//
 	// It must be an *os.File: the child then writes to the file directly. Any
-	// other io.Writer makes Go copy through a pipe from a goroutine in workflow-orchestrator,
-	// and that pipe breaks as soon as workflow-orchestrator exits, killing the program too.
+	// other io.Writer makes Go copy through a pipe from a goroutine in apptray,
+	// and that pipe breaks as soon as apptray exits, killing the program too.
 	if log := openLog(); log != nil {
 		defer log.Close() // the child has its own copy of the descriptor
 		fmt.Fprintf(log, "\n%s %s: %q\n", time.Now().Format(time.RFC3339), label, argv)
@@ -39,8 +39,8 @@ func Start(label string, argv []string) error {
 	}
 
 	// Setsid puts the program in its own session. Without it, it is a child
-	// of workflow-orchestrator: it dies with us, or keeps our terminal alive, depending on
-	// how workflow-orchestrator was started. A launcher must outlive neither.
+	// of apptray: it dies with us, or keeps our terminal alive, depending on
+	// how apptray was started. A launcher must outlive neither.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 
 	if err := cmd.Start(); err != nil {
@@ -55,7 +55,7 @@ func Start(label string, argv []string) error {
 // StartHere is Start for an app that tells the window manager when its
 // window appears (StartupNotify=true): i3 runs it, notes the workspace you
 // are on, and opens the app's window there, even if you switch workspace
-// while it loads. Started by workflow-orchestrator itself, the window would open wherever
+// while it loads. Started by apptray itself, the window would open wherever
 // you happen to be when it finally appears.
 //
 // The output still goes to the log. Without i3 (sway, another window
@@ -156,8 +156,8 @@ func argsFor(term string) []string {
 }
 
 // LogPath returns where started programs' output goes:
-// $XDG_STATE_HOME/workflow-orchestrator/launch.log, falling back to
-// ~/.local/state/workflow-orchestrator/launch.log, or "" if neither can be determined.
+// $XDG_STATE_HOME/apptray/launch.log, falling back to
+// ~/.local/state/apptray/launch.log, or "" if neither can be determined.
 func LogPath() string {
 	dir := os.Getenv("XDG_STATE_HOME")
 	if dir == "" {
@@ -167,7 +167,7 @@ func LogPath() string {
 		}
 		dir = filepath.Join(home, ".local", "state")
 	}
-	return filepath.Join(dir, "workflow-orchestrator", "launch.log")
+	return filepath.Join(dir, "apptray", "launch.log")
 }
 
 // openLog opens the log for appending, creating it if needed. It returns

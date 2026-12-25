@@ -2,7 +2,7 @@
 
 > **Step 8 is done**, so this guide is history: it shows how the tabs were first built,
 > and some names in it have moved on since (Power and Categories became Browse, Run
-> became `>` in Search). For what workflow-orchestrator does now, read [README.md](README.md) and
+> became `>` in Search). For what apptray does now, read [README.md](README.md) and
 > [docs/i3.md](docs/i3.md); for where it is going, PLAN.md's step 11.
 
 Three docs, three jobs:
@@ -84,7 +84,7 @@ Skip it if you would rather stay focused; it is not load-bearing for step 8.
 
 ## Round 2 — new file `internal/config/config.go`
 
-Create the directory. This package reads `~/.config/workflow-orchestrator/workflow-orchestrator.conf` and answers one
+Create the directory. This package reads `~/.config/apptray/apptray.conf` and answers one
 question: *what groups does this app belong to?*
 
 **What goes in it:** the `Config` struct, `Default`, `DefaultPath`, `Load`, `GroupsFor`

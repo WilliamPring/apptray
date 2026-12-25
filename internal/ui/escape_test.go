@@ -7,8 +7,8 @@ import (
 	fynedesktop "fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/test"
 
-	"workflow-orchestrator/internal/launcher"
-	"workflow-orchestrator/internal/store"
+	"apptray/internal/launcher"
+	"apptray/internal/store"
 )
 
 // open builds the window on tab, and reports whether it has been closed.
@@ -16,7 +16,7 @@ func open(t *testing.T, tab launcher.Tab, query string) (*searchEntry, func() bo
 	t.Helper()
 	a := test.NewApp()
 	t.Cleanup(func() { test.NewApp() })
-	w := a.NewWindow("workflow-orchestrator")
+	w := a.NewWindow("apptray")
 	closed := false
 	w.SetOnClosed(func() { closed = true })
 	v := build(w, demoModel(store.Memory()), tab, query)

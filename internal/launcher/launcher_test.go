@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"workflow-orchestrator/internal/config"
-	"workflow-orchestrator/internal/desktop"
-	"workflow-orchestrator/internal/store"
-	"workflow-orchestrator/internal/wm"
+	"apptray/internal/config"
+	"apptray/internal/desktop"
+	"apptray/internal/store"
+	"apptray/internal/wm"
 )
 
 // entryWithLower creates a desktop.Entry with NameLower computed, as ParseFile would.
@@ -433,7 +433,7 @@ func TestWindowRows(t *testing.T) {
 			{ID: 1, Title: "~ - Alacritty", Class: "Alacritty", Workspace: "1"},
 			{ID: 2, Title: "Release notes - Mozilla Firefox", Class: "firefox", Workspace: "web", Urgent: true},
 			{ID: 4, Title: "Dota 2", Class: "steam_app_570", Workspace: "9"},
-			{ID: 3, Title: "README.md - workflow-orchestrator - Code", Class: "Code", Workspace: "1", Focused: true},
+			{ID: 3, Title: "README.md - apptray - Code", Class: "Code", Workspace: "1", Focused: true},
 		}}
 
 	tests := []struct {
@@ -456,7 +456,7 @@ func TestWindowRows(t *testing.T) {
 	details := []string{rows[0].Detail, rows[1].Detail, rows[2].Detail, rows[3].Detail}
 	// The app's name is trimmed off the end of each title; a game's title
 	// is its name, so the row says what it is instead.
-	if want := []string{"~", "Release notes", "Steam game", "README.md - workflow-orchestrator"}; !reflect.DeepEqual(details, want) {
+	if want := []string{"~", "Release notes", "Steam game", "README.md - apptray"}; !reflect.DeepEqual(details, want) {
 		t.Errorf("details = %q, want %q", details, want)
 	}
 	ff := rows[1]
@@ -474,7 +474,7 @@ func TestWindowRows(t *testing.T) {
 func TestTrimTitle(t *testing.T) {
 	for _, tt := range []struct{ title, app, class, want string }{
 		{"Release notes - Mozilla Firefox", "Firefox", "firefox", "Release notes"},
-		{"README.md - workflow-orchestrator - Code", "Code", "Code", "README.md - workflow-orchestrator"},
+		{"README.md - apptray - Code", "Code", "Code", "README.md - apptray"},
 		{"YouTube — Brave", "Brave", "Brave-browser", "YouTube"},
 		{"nvim notes.md", "kitty", "kitty", "nvim notes.md"}, // nothing to trim
 		{"Steam", "Steam", "steam", ""},                      // only the app's name

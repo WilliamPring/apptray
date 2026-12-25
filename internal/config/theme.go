@@ -13,7 +13,7 @@ const (
 	ModeLight = "light"
 )
 
-// Theme is the set of colours workflow-orchestrator draws with. A nil colour means "the
+// Theme is the set of colours apptray draws with. A nil colour means "the
 // toolkit's own", and an empty Mode follows the desktop's light or dark
 // preference, so the zero Theme is simply Fyne's look.
 //
@@ -40,7 +40,7 @@ func hex(s string) color.Color {
 }
 
 // Themes are the built-in palettes, chosen with "name = ..." in [theme]. Most
-// borrow the colours of a well-known editor and terminal scheme, so workflow-orchestrator
+// borrow the colours of a well-known editor and terminal scheme, so apptray
 // can match the rest of your desktop.
 var Themes = map[string]Theme{
 	// Fyne's own look, following the desktop's light or dark setting.

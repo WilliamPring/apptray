@@ -15,7 +15,7 @@ AppTray is a lightweight, fast, X11-based application launcher written in Go. It
 ## Architecture
 
 ```
-workflow-orchestrator (binary)
+apptray (binary)
 ├── main.go                    - Entry point, flag parsing, X11 display init
 ├── internal/launcher/         - Core launcher logic (single source of truth)
 │   ├── launcher.go            - Rows(), FilterBoosted(), mostUsedFirst(), execRow()
@@ -35,7 +35,7 @@ workflow-orchestrator (binary)
 │   ├── search.go              - Score(), ScoreLower(), FilterBoosted()
 │   └── fuzzy.go               - Fuzzy matching (planned)
 ├── internal/config/           - Configuration management
-│   ├── config.go              - Load/save ~/.config/workflow-orchestrator/config.json
+│   ├── config.go              - Load/save ~/.config/apptray/config.json
 │   ├── theme.go               - Theme definitions and GetTheme()
 │   └── layout.go              - Layout configuration
 ├── internal/desktop/          - .desktop file parsing
@@ -132,7 +132,7 @@ Functions:
 **Configuration.**
 
 Functions:
-- `LoadConfig() (Config, error)` - Load from ~/.config/workflow-orchestrator/config.json
+- `LoadConfig() (Config, error)` - Load from ~/.config/apptray/config.json
 - `SaveConfig(config Config) error` - Save to disk
 - `DefaultConfig() Config` - Return defaults
 
@@ -177,7 +177,7 @@ Functions:
 - Constants: PascalCase
 
 ### Configuration
-- Store all config in `~/.config/workflow-orchestrator/config.json`
+- Store all config in `~/.config/apptray/config.json`
 - Use `fs.ConfigDir()` to get the config directory path
 - Validate config before saving
 - Provide sensible defaults
@@ -210,7 +210,7 @@ Functions:
 
 ```bash
 # Build
-go build -o workflow-orchestrator .
+go build -o apptray .
 
 # Run tests
 go test ./...
@@ -236,7 +236,7 @@ go test ./internal/search/
 
 ### Feature 2: Recent Apps
 - **Where:** `internal/launcher/launcher.go` `Rows()` and new `getRecentApps()` function
-- **Storage:** `~/.config/workflow-orchestrator/launch_history.json` (new file)
+- **Storage:** `~/.config/apptray/launch_history.json` (new file)
 - **Integration:** Modify `Rows()` to show recent apps when query is empty
 - **Pattern:** Similar to `mostUsedFirst()` but for recency
 - **Note:** Need to decide: always show recent, or only via `>recent` command?
@@ -256,7 +256,7 @@ go test ./internal/search/
 
 ### Feature 5: Clipboard History
 - **Where:** New `internal/clipboard/clipboard.go`, modify `internal/launcher/commands.go`
-- **Storage:** `~/.config/workflow-orchestrator/clipboard_history.json`
+- **Storage:** `~/.config/apptray/clipboard_history.json`
 - **Integration:** Add `>clipboard` command, background monitoring
 - **Pattern:** Similar to launch history tracking
 - **Note:** X11 clipboard is complex, consider using xclip/xsel commands

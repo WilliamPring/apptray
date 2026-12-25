@@ -6,8 +6,8 @@ import (
 )
 
 // tree is a trimmed i3 get_tree reply: two workspaces with a split
-// container and a floating window, i3bar in a dock, workflow-orchestrator's own window,
-// a terminal titled "workflow-orchestrator", and the scratchpad.
+// container and a floating window, i3bar in a dock, apptray's own window,
+// a terminal titled "apptray", and the scratchpad.
 const tree = `{
   "id": 1, "type": "root", "name": "root",
   "nodes": [
@@ -23,13 +23,13 @@ const tree = `{
              "window_properties": {"class": "Code"}},
             {"id": 9, "type": "con", "name": "~ - Alacritty", "window": 201,
              "window_properties": {"class": "Alacritty"}},
-            {"id": 19, "type": "con", "name": "workflow-orchestrator", "window": 203,
+            {"id": 19, "type": "con", "name": "apptray", "window": 203,
              "window_properties": {"class": "Alacritty"}}
           ]}
         ], "floating_nodes": [
           {"id": 10, "type": "floating_con", "name": "", "nodes": [
-            {"id": 11, "type": "con", "name": "workflow-orchestrator", "window": 202,
-             "window_properties": {"class": "workflow-orchestrator"}}
+            {"id": 11, "type": "con", "name": "apptray", "window": 202,
+             "window_properties": {"class": "apptray"}}
           ]}
         ]},
         {"id": 12, "type": "workspace", "name": "web", "nodes": [
@@ -59,9 +59,9 @@ func TestParseTree(t *testing.T) {
 	want := []Window{
 		{8, "README.md - Code", "Code", "1", true, false, FullscreenOutput},
 		{9, "~ - Alacritty", "Alacritty", "1", false, false, NotFullscreen},
-		// A terminal titled "workflow-orchestrator" is listed: it is not workflow-orchestrator.
-		{19, "workflow-orchestrator", "Alacritty", "1", false, false, NotFullscreen},
-		// workflow-orchestrator's own window (class workflow-orchestrator) and i3bar are left out.
+		// A terminal titled "apptray" is listed: it is not apptray.
+		{19, "apptray", "Alacritty", "1", false, false, NotFullscreen},
+		// apptray's own window (class apptray) and i3bar are left out.
 		{13, "Mozilla Firefox", "firefox", "web", false, true, NotFullscreen},
 		{18, "Spotify", "Spotify", "scratchpad", false, false, NotFullscreen},
 	}

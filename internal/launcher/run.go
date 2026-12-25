@@ -6,9 +6,9 @@ import (
 	"slices"
 	"strings"
 
-	"workflow-orchestrator/internal/clipboard"
-	"workflow-orchestrator/internal/search"
-	"workflow-orchestrator/internal/spawn"
+	"apptray/internal/clipboard"
+	"apptray/internal/search"
+	"apptray/internal/spawn"
 )
 
 // runRows is what Search shows after ">": what dmenu_run offers, plus memory.
@@ -109,7 +109,7 @@ func (m Model) run(line string, inTerminal bool) error {
 	// The command is already running; failing to remember it is no reason
 	// to keep the window open and report a failure.
 	if err := m.Store.RecordRun(line); err != nil {
-		log.Printf("workflow-orchestrator: saving run history: %v", err)
+		log.Printf("apptray: saving run history: %v", err)
 	}
 	return nil
 }

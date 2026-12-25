@@ -1,6 +1,12 @@
 # Build output. Build on the machine you run on: a binary committed from one
 # machine overwrites a fresh build on the other at the next pull.
 /apptray
+/workflow-orchestrator
+
+# makepkg output
+/src/
+/apptray-*.tar.gz
+*.pkg.tar.*
 
 # Scratch output and macOS folder metadata.
 /out.txt
