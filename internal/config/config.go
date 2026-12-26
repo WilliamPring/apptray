@@ -53,7 +53,6 @@ var friendly = map[string]string{
 type Config struct {
 	ThemeName  string // theme name from [theme] name = ..., or [settings] theme
 	SearchMode string // "fuzzy" | "prefix"
-	ClipSize   int    // how many entries >clipboard lists
 
 	TabsAt         string // TabsBottom (default) or TabsTop
 	CloseOnUnfocus bool
@@ -80,7 +79,6 @@ func Default() Config {
 	return Config{
 		ThemeName:      "dark",
 		SearchMode:     "fuzzy",
-		ClipSize:       100,
 		TabsAt:         TabsBottom,
 		CloseOnUnfocus: false,
 		Groups:         map[string][]string{},
@@ -195,10 +193,6 @@ func Load(path string) (Config, error) {
 				v := strings.ToLower(value)
 				if v == "fuzzy" || v == "prefix" {
 					c.SearchMode = v
-				}
-			case "clipsize":
-				if v, err := parsePositiveInt(value); err == nil {
-					c.ClipSize = v
 				}
 			}
 		case "actions", "commands": // [commands] is its old name
@@ -384,14 +378,3 @@ func stripComment(line string) string {
 }
 
 func isSpace(b byte) bool { return b == ' ' || b == '\t' }
-
-func parsePositiveInt(s string) (int, error) {
-	var n int
-	if _, err := fmt.Sscanf(s, "%d", &n); err != nil {
-		return 0, err
-	}
-	if n <= 0 {
-		return 0, fmt.Errorf("want positive integer")
-	}
-	return n, nil
-}

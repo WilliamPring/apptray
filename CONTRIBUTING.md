@@ -84,7 +84,7 @@ and are picked up automatically.
 ```
 main.go               startup: flags, loading in parallel, then the window
 internal/
-  clipboard/          clipboard history, for >clipboard
+  action/             [actions]: your quick settings, and checking their state
   config/             apptray.conf and the built-in themes
   desktop/            .desktop files: parsing, scanning, launching
   launcher/           the rows each tab shows; no GUI imports

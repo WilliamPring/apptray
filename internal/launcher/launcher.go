@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"apptray/internal/action"
-	"apptray/internal/clipboard"
 	"apptray/internal/config"
 	"apptray/internal/desktop"
 	"apptray/internal/power"
@@ -168,10 +167,9 @@ type Model struct {
 	// Programs returns the executables on $PATH, sorted, for ">" commands.
 	// A function, so that listing them (thousands of files) can happen in
 	// the background and only ">" ever waits for it. nil means none.
-	Programs  func() []string
-	Windows   []wm.Window    // open windows, most recent first; empty outside i3/sway
-	Power     []power.Action // lock, reboot...: the System tab, and found in Search
-	Clipboard *clipboard.ClipboardHistory
+	Programs func() []string
+	Windows  []wm.Window    // open windows, most recent first; empty outside i3/sway
+	Power    []power.Action // lock, reboot...: the System tab, and found in Search
 	// Actions are your [actions]: Quick settings on the System tab, and
 	// found in Search by name, like the power actions.
 	Actions []action.Action
