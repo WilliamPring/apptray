@@ -71,10 +71,10 @@ troubleshooting.
 
 | Mode | Opens with | What's in it |
 |---|---|---|
-| Search | `apptray` | open windows, apps and commands, matched as you type |
+| Search | `apptray` | open windows, apps, your settings and commands, matched as you type |
 | Windows | `apptray -mode windows` | every open window, most recent first |
 | Browse | `apptray -mode browse` | apps by category, plus your own groups |
-| Power | `apptray -mode power` | lock, suspend, hibernate, log out, reboot, shut down |
+| System | `apptray -mode system` | your quick settings (night light, do not disturb...), then lock, suspend, hibernate, log out, reboot, shut down. `-mode power` opens it on Lock screen |
 | Run | `apptray -mode run` | Search with `>` already typed |
 
 `Tab` moves between tabs, and `Esc` closes apptray. Most keys you'd expect from rofi work too,

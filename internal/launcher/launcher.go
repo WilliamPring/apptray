@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"apptray/internal/clipboard"
+	"apptray/internal/action"
 	"apptray/internal/config"
 	"apptray/internal/desktop"
 	"apptray/internal/power"
@@ -20,9 +20,10 @@ import (
 	"apptray/internal/wm"
 )
 
-// Kind says what a row is, for the one thing the UI draws differently: the
-// mark in front of the title. Behaviour never depends on it; that is what
-// Folder, Run and Terminal are for.
+// Kind says what a row is, for what the UI draws differently: the mark in
+// front of the title, mostly. Behaviour hardly depends on it; that is what
+// Folder, Run, Terminal and Check are for. The exception is KindHeader,
+// which is not a thing to act on at all.
 type Kind int
 
 const (
@@ -31,6 +32,8 @@ const (
 	KindCommand             // a command line: Enter runs it
 	KindGroup               // a group in Browse, or one to tag into
 	KindPower               // lock, suspend, reboot...: Enter runs it
+	KindAction              // one of your [actions]: Enter runs it
+	KindHeader              // a section's name on the System tab: the selection steps over it
 )
 
 // Item is one row in the list, whatever mode produced it.
@@ -65,24 +68,35 @@ type Item struct {
 	Close     func() error // closes the window
 	Bring     func() error // Ctrl+Enter: moves the window onto your workspace
 	Careful   bool         // closing loses work (a game): ask twice
+
+	// [actions] only. Command is what Enter runs, for the hint line: the
+	// row has its state on the right, where a power action shows its command.
+	Command string
+	// Settings only: the [actions] that can say whether they are on.
+	State   string              // "On", "Off", "Active"; "" while not known
+	StateOn bool                // State is on, or active: drawn in the accent colour
+	Check   func() action.State // asks the state again; non-nil makes the row a setting
 }
 
 // Tab is one of the entries in the tab strip.
 type Tab int
 
 // The order is the order of the strip. Search is where everything is
-// (windows, apps, commands); the other tabs are narrower views of it.
-// Windows comes straight after Search: switching windows is what you do
-// most, one Tab away.
+// (windows, apps, settings, commands); the other tabs are narrower views
+// of it. Windows comes straight after Search: switching windows is what
+// you do most, one Tab away.
 const (
 	TabSearch Tab = iota
 	TabWindows
 	TabBrowse
-	TabPower // lock, suspend, log out, reboot, shut down: last, out of the way
+	// TabSystem is your quick settings ([actions]), then lock, suspend,
+	// log out, reboot, shut down: last, out of the way. It was the Power
+	// tab, before it held more than power actions.
+	TabSystem
 )
 
 // TabNames is indexed by Tab.
-var TabNames = []string{"Search", "Windows", "Browse", "Power"}
+var TabNames = []string{"Search", "Windows", "Browse", "System"}
 
 // TabCount returns how many tabs there are.
 func TabCount() int { return len(TabNames) }
@@ -101,7 +115,8 @@ func IsCommand(query string) bool { return strings.HasPrefix(query, CommandPrefi
 //	windows           -> Windows
 //	browse/categories -> Browse ("categories" is the old name)
 //	run               -> Search, with ">" typed: the command runner
-//	power             -> Power
+//	system            -> System
+//	power             -> System, on Lock screen (see ModeFocus)
 //
 // ok is false for anything else.
 func ParseMode(s string) (tab Tab, query string, ok bool) {
@@ -114,11 +129,34 @@ func ParseMode(s string) (tab Tab, query string, ok bool) {
 		return TabBrowse, "", true
 	case "run":
 		return TabSearch, CommandPrefix, true
-	case "power":
-		return TabPower, "", true
+	case "system", "power":
+		return TabSystem, "", true
 	}
 	return TabSearch, "", false
 }
+
+// ModeFocus says which kind of row a -mode starts on, when it is not the
+// first row. -mode power, the power-menu key, opens System on the first
+// power action (Lock screen) rather than on your quick settings: the key
+// did that before System had anything else on it, and one Enter still
+// locks the screen. ok is false for a mode that starts on the first row.
+func ModeFocus(s string) (k Kind, ok bool) {
+	if strings.EqualFold(strings.TrimSpace(s), "power") {
+		return KindPower, true
+	}
+	return 0, false
+}
+
+// CheckTimeout is how long a setting's .status or .active command has to
+// answer before its row shows no state.
+const CheckTimeout = time.Second
+
+// runWait is how long Enter waits on a setting's command. Long enough to
+// catch one that fails at once, which is how they fail ("command not
+// found", "not running"), and so keep the window open to say so; short
+// enough that a command that keeps running (it started something) is not
+// felt. See spawn.Run.
+const runWait = 2 * time.Second
 
 // Model is everything the rows are made from. Its zero value is not usable:
 // Store must be set (store.Memory() will do).
@@ -129,10 +167,15 @@ type Model struct {
 	// Programs returns the executables on $PATH, sorted, for ">" commands.
 	// A function, so that listing them (thousands of files) can happen in
 	// the background and only ">" ever waits for it. nil means none.
-	Programs  func() []string
-	Windows   []wm.Window    // open windows, most recent first; empty outside i3/sway
-	Power     []power.Action // lock, reboot...: the Power tab, and found in Search
-	Clipboard *clipboard.ClipboardHistory
+	Programs func() []string
+	Windows  []wm.Window    // open windows, most recent first; empty outside i3/sway
+	Power    []power.Action // lock, reboot...: the System tab, and found in Search
+	// Actions are your [actions]: Quick settings on the System tab, and
+	// found in Search by name, like the power actions.
+	Actions []action.Action
+	// States is what the settings among Actions said when asked, by name.
+	// A setting not in it is not known yet, and its row shows no state.
+	States map[string]action.State
 
 	// classes remembers which app owns each window class; see Prepared.
 	classes *classIndex
@@ -158,14 +201,15 @@ func (m Model) Prepared() Model {
 //	TabSearch, query ">..."   -> a command to run (see runRows)
 //	TabSearch                 -> apps that match, the ones you use most
 //	                             ranked higher, each right after its open
-//	                             windows, then the power actions it names
-//	                             ("reboot"), then a last row running query
-//	                             as a command; with no query: every app,
+//	                             windows, then the [actions] and power
+//	                             actions it names ("night", "reboot"),
+//	                             then a last row running query as a
+//	                             command; with no query: every app,
 //	                             pinned, then most used, then the rest
 //	TabWindows                -> open windows, by title or app (see windowRows)
 //	TabBrowse, open == ""     -> one row per group, filtered by GROUP NAME
 //	TabBrowse, open == "Work" -> the apps in "Work", filtered by app name
-//	TabPower                  -> the power actions, filtered by name
+//	TabSystem                 -> Quick settings, then Session (see systemRows)
 //
 // Rows never returns nil: "no matches" is an empty slice.
 func (m Model) Rows(tab Tab, open, query string) []Item {
@@ -199,10 +243,16 @@ func (m Model) Rows(tab Tab, open, query string) []Item {
 			}
 			items = append(items, m.appItem(e, query))
 		}
-		// Power actions you name: "reboot", "lock", "power". After the apps,
-		// so they never take Enter from one.
+		// Your actions and the power actions, when you name one: "night",
+		// "reboot", "lock", "power". After the apps, so they never take
+		// Enter from one.
+		for _, a := range m.Actions {
+			if names(query, append([]string{a.Name}, a.Words...)...) {
+				items = append(items, m.actionItem(a))
+			}
+		}
 		for _, a := range m.Power {
-			if namesPower(a, query) {
+			if names(query, append([]string{a.Title}, a.Words...)...) {
 				items = append(items, powerItem(a))
 			}
 		}
@@ -236,12 +286,8 @@ func (m Model) Rows(tab Tab, open, query string) []Item {
 			})
 		}
 
-	case tab == TabPower:
-		for _, a := range m.Power {
-			if matchesAny(query, append([]string{a.Title}, a.Words...)...) {
-				items = append(items, powerItem(a))
-			}
-		}
+	case tab == TabSystem:
+		items = m.systemRows(query)
 
 	case tab == TabBrowse:
 		// Inside a group: entries arrive sorted by name from desktop.Scan,
@@ -272,10 +318,12 @@ func (m Model) Empty(tab Tab, open, query string) string {
 		return fmt.Sprintf("No group matches %q", q)
 	case tab == TabSearch && IsCommand(query):
 		return "Type a command to run"
-	case tab == TabPower && len(m.Power) == 0:
-		return "No power actions: see [power] in apptray.conf"
-	case tab == TabPower:
+	case tab == TabSystem && len(m.Power) == 0 && len(m.Actions) == 0:
+		return "Nothing here: see [actions] and [power] in apptray.conf"
+	case tab == TabSystem && len(m.Actions) == 0:
 		return fmt.Sprintf("No power action matches %q", q)
+	case tab == TabSystem:
+		return fmt.Sprintf("No setting or power action matches %q", q)
 	}
 	return "Nothing here yet"
 }
@@ -503,16 +551,80 @@ func powerItem(a power.Action) Item {
 	return item
 }
 
-// namesPower reports whether a query in Search names power action a: it
-// starts one of a's words ("reb" for Reboot, "sleep" for Suspend, "power"
-// for them all). Stricter than the fuzzy matching apps get, or "re" would
-// bring up Hibernate (h-i-b-e-R-n-a-t-E) under every search.
-func namesPower(a power.Action, query string) bool {
+// systemRows is the System tab: Quick settings, your [actions], then
+// Session, the power actions, each filtered by name and words. The two
+// headers show only when both have rows: with no [actions] the tab is the
+// power actions alone, as the Power tab was, and a header over a single
+// section would only push it down.
+//
+// Settings come first because they are what you come here for most often
+// (night light, do not disturb); the session ends things, so it sits at
+// the bottom, out of the way.
+func (m Model) systemRows(query string) []Item {
+	var quick, session []Item
+	for _, a := range m.Actions {
+		if matchesAny(query, append([]string{a.Name}, a.Words...)...) {
+			quick = append(quick, m.actionItem(a))
+		}
+	}
+	for _, a := range m.Power {
+		if matchesAny(query, append([]string{a.Title}, a.Words...)...) {
+			session = append(session, powerItem(a))
+		}
+	}
+	if len(quick) == 0 || len(session) == 0 {
+		return append(append([]Item{}, quick...), session...)
+	}
+	items := make([]Item, 0, len(quick)+len(session)+2)
+	items = append(items, Item{Title: "Quick settings", Kind: KindHeader})
+	items = append(items, quick...)
+	items = append(items, Item{Title: "Session", Kind: KindHeader})
+	return append(items, session...)
+}
+
+// actionItem renders one of your [actions] as a row.
+//
+// A setting (it has a .status or .active) shows its state on the right,
+// once known, and its command is waited on, briefly: if it fails at once,
+// Run says why and the window stays open to show it. Anything else is
+// started and left to run, as an app is, since a screenshot tool or a
+// backup is not done in two seconds, and must not be waited on with the
+// window up (a screenshot would show it).
+func (m Model) actionItem(a action.Action) Item {
+	name, command := a.Name, a.Command
+	item := Item{Title: name, Command: command, Kind: KindAction}
+	if !a.Setting() {
+		item.Run = func() error {
+			if err := spawn.Start("action", spawn.Shell(command)); err != nil {
+				return fmt.Errorf("could not start %s: %w", name, err)
+			}
+			return nil
+		}
+		return item
+	}
+	item.Run = func() error {
+		if err := spawn.Run("action", spawn.Shell(command), runWait); err != nil {
+			return fmt.Errorf("%s failed: %w", name, err)
+		}
+		return nil
+	}
+	item.Check = func() action.State { return action.Check(a, CheckTimeout) }
+	state := m.States[name] // a nil map reads as Unknown
+	item.State, item.StateOn = a.Badge(state), state == action.On
+	return item
+}
+
+// names reports whether a query in Search names a thing called by any of
+// phrases: it starts one of their words ("reb" for Reboot, "sleep" for
+// Suspend, "power" for them all, "night" for Night light). Stricter than
+// the fuzzy matching apps get, or "re" would bring up Hibernate
+// (h-i-b-e-R-n-a-t-E) under every search.
+func names(query string, phrases ...string) bool {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if len([]rune(q)) < 2 {
 		return false
 	}
-	for _, phrase := range append([]string{a.Title}, a.Words...) {
+	for _, phrase := range phrases {
 		phrase = strings.ToLower(phrase)
 		if strings.HasPrefix(phrase, q) {
 			return true

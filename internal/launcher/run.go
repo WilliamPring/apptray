@@ -1,12 +1,10 @@
 package launcher
 
 import (
-	"fmt"
 	"log"
 	"slices"
 	"strings"
 
-	"apptray/internal/clipboard"
 	"apptray/internal/search"
 	"apptray/internal/spawn"
 	"apptray/internal/store"
@@ -25,11 +23,6 @@ import (
 //     as typed.
 func (m Model) runRows(query string) []Item {
 	line := strings.TrimSpace(query)
-
-	// Special case: >clipboard shows clipboard history
-	if strings.HasPrefix(line, "clipboard") {
-		return m.clipboardRows(line[len("clipboard"):])
-	}
 
 	history := m.Store.Runs()
 	var items []Item
@@ -123,39 +116,4 @@ func run(st *store.Store, line string, inTerminal bool) error {
 		log.Printf("apptray: saving run history: %v", err)
 	}
 	return nil
-}
-
-// clipboardRows shows clipboard history when >clipboard is typed.
-func (m Model) clipboardRows(query string) []Item {
-	items := []Item{}
-	if m.Clipboard == nil {
-		return items
-	}
-	entries := m.Clipboard.History(m.Config.ClipSize)
-	// Show entries in reverse order (most recent last in UI = first in list)
-	for i := len(entries) - 1; i >= 0; i-- {
-		e := entries[i]
-		text := e.Text
-		if len(text) > 60 {
-			text = text[:60] + "…"
-		}
-		// Capture index for closure
-		idx := i
-		items = append(items, Item{
-			Title:    fmt.Sprintf("[%d] %s", len(entries)-i, text),
-			Subtitle: "Click to copy to clipboard",
-			Run: func() error {
-				return clipboard.SetClipboard(entries[idx].Text)
-			},
-			Kind: KindCommand,
-		})
-	}
-	if len(entries) == 0 {
-		items = append(items, Item{
-			Title:    "Clipboard history empty",
-			Subtitle: "Copy something to start building history",
-			Kind:     KindCommand,
-		})
-	}
-	return items
 }

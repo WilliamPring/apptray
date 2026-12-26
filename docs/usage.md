@@ -4,7 +4,7 @@
 - [Switching windows](#switching-windows)
 - [Running commands](#running-commands)
 - [Pins and groups](#pins-and-groups)
-- [Power](#power)
+- [System: quick settings and power](#system-quick-settings-and-power)
 - [Keys](#keys)
 - [Coming from rofi or dmenu](#coming-from-rofi-or-dmenu)
 - [When an app is missing or won't open](#when-an-app-is-missing-or-wont-open)
@@ -24,7 +24,8 @@ Search is where apptray opens. Type part of an app's name and the matches come u
    keywords, categories and the program it runs (the same fields rofi uses), so `browser`
    finds Firefox and `patch` finds qpwgraph. When the match came from something the row
    doesn't show, the row says so: "matches Patchbay".
-4. **Power actions**, when you type their name: `lock`, `reboot`, `sleep`, `power`.
+4. **Your quick settings and the power actions**, when you type a word of their name:
+   `night`, `lock`, `reboot`, `sleep`, `power`. See [System](#system-quick-settings-and-power).
 5. **`Run: what you typed`**, always last, so anything that isn't an app can still run as a
    command.
 
@@ -95,12 +96,44 @@ You can also define groups in the [settings file](configuration.md#groups).
 Pins, tags, your last 50 commands and when you last opened each app are saved to
 `~/.local/state/apptray/state.json`.
 
-## Power
+## System: quick settings and power
 
-![The Power tab: six actions with the command each runs; one Enter on Reboot asks for a second](power.gif)
+The last tab, System, has two sections:
 
-`apptray -mode power` (bound to `$mod+Shift+e` in the [i3 setup](i3.md#the-config)) opens
-the Power tab:
+```
+Quick settings
+  Night light                              On
+  Do not disturb                           Off
+› Screenshot
+Session
+  Lock screen                  i3lock
+  Suspend                      systemctl suspend
+! Reboot                       systemctl reboot
+```
+
+**Quick settings** are commands of your own, from [`[actions]`](configuration.md#actions)
+in the config: toggles like night light or do not disturb, choices like a monitor layout,
+or anything you run often enough to want a name for. There are none until you add some.
+With none, System is just the power actions, with no headings.
+
+- A setting that can tell its state shows it on the right: **On** or **Off** for a toggle,
+  **Active** for the choice in use. apptray asks once the window is up, so the state can
+  appear a moment after the row does, and a setting that doesn't answer within a second
+  shows nothing rather than a guess.
+- `Enter` runs it and closes apptray. `Shift+Enter` runs it and **stays open**, so you can
+  watch it change, or change another. The breadcrumb then says what it is now: "Night light
+  is off".
+- If the command fails straight away, apptray stays open and says why, using the last line
+  the command printed: "Night light failed: gammastep: command not found".
+- The line under the list shows the selected action's command.
+- A plain command (one with no state, marked `›`) is started and left to run, like an app.
+  apptray hides itself first, so a screenshot tool doesn't capture it.
+
+**Session** is the power actions. `apptray -mode power` (bound to `$mod+Shift+e` in the
+[i3 setup](i3.md#the-config)) opens System with Lock screen selected, so the power key still
+locks with one `Enter`. `apptray -mode system` opens it on the first row.
+
+![The System tab: night light on and do not disturb off under Quick settings, then the power actions under Session; the selection steps over the headings, and one Enter on Reboot asks for a second](system.gif)
 
 | Action | Runs by default |
 |---|---|
@@ -118,7 +151,8 @@ shows the command it'll run.
 what the second will do; moving to another row, typing or pressing `Esc` cancels it.
 
 You don't have to open the tab. Typing `reboot`, `lock`, `sleep`, `shut` or `power` in Search
-lists the matching actions under any apps.
+lists the matching actions under any apps, and the same goes for your quick settings: `night`
+finds Night light. A word of the name has to start with what you typed, so `ig` doesn't.
 
 To use a different locker, or hide actions you never use, see
 [Power in the configuration guide](configuration.md#power).
@@ -131,7 +165,7 @@ To use a different locker, or hide actions you never use, see
 | `↑` `↓`, `Ctrl+N` `Ctrl+P`, `Ctrl+J` `Ctrl+K` | move the selection |
 | `Page Up` `Page Down` | move a page at a time |
 | `Enter`, or click | switch to the window, open the app, run the command or open the group |
-| `Shift+Enter` | run the command in a terminal |
+| `Shift+Enter` | run the command in a terminal; on a quick setting, run it and stay open |
 | `Ctrl+Enter` | on a window: bring it to your workspace |
 | `Tab` / `Shift+Tab` | next / previous tab (`←` `→` also work when the search box is empty); when opened with `-mode windows`, move down / up instead |
 | `Ctrl+S` | pin or unpin the selected app ([configurable](configuration.md#keys)) |
@@ -155,6 +189,7 @@ To use a different locker, or hide actions you never use, see
 | `-kb-row-down Control+n` | built in: `Ctrl+N`/`Ctrl+P` and `Ctrl+J`/`Ctrl+K` |
 | a `.rasi` theme | `[theme] name = nord`, or five colours of your own |
 | `rofi -show power-menu` (a script) | `apptray -mode power` |
+| a rofi script of toggles | [`[actions]`](configuration.md#actions), on the System tab and in Search |
 
 ## When an app is missing or won't open
 

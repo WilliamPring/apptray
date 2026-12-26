@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"apptray/internal/action"
 	"apptray/internal/desktop"
 )
 
@@ -329,6 +330,26 @@ func TestLoadAllSettings(t *testing.T) {
 	path := writeConf(t, `
 [settings]
 theme = dracula
+searchmode = prefix
+`)
+
+	got, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+	if got.ThemeName != "dracula" {
+		t.Errorf("ThemeName = %q, want %q", got.ThemeName, "dracula")
+	}
+	if got.SearchMode != "prefix" {
+		t.Errorf("SearchMode = %q, want %q", got.SearchMode, "prefix")
+	}
+}
+
+// Settings that were read but never did anything are gone. A file that
+// still has them must load as before, without a warning for each one.
+func TestLoadIgnoresRetiredSettings(t *testing.T) {
+	path := writeConf(t, `
+[settings]
 layout = horizontal
 font = Ubuntu Mono
 fontsize = 16
@@ -337,220 +358,107 @@ height = 600
 position = bottom
 windowstyle = dock
 closeonselect = false
-searchmode = prefix
 historysize = 100
 clipsize = 200
-`)
 
-	got, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load returned error: %v", err)
-	}
-
-	if got.ThemeName != "dracula" {
-		t.Errorf("ThemeName = %q, want %q", got.ThemeName, "dracula")
-	}
-	if got.Layout != "horizontal" {
-		t.Errorf("Layout = %q, want %q", got.Layout, "horizontal")
-	}
-	if got.Font != "Ubuntu Mono" {
-		t.Errorf("Font = %q, want %q", got.Font, "Ubuntu Mono")
-	}
-	if got.FontSize != 16 {
-		t.Errorf("FontSize = %d, want %d", got.FontSize, 16)
-	}
-	if got.Width != 800 {
-		t.Errorf("Width = %d, want %d", got.Width, 800)
-	}
-	if got.Height != 600 {
-		t.Errorf("Height = %d, want %d", got.Height, 600)
-	}
-	if got.Position != "bottom" {
-		t.Errorf("Position = %q, want %q", got.Position, "bottom")
-	}
-	if got.WindowStyle != "dock" {
-		t.Errorf("WindowStyle = %q, want %q", got.WindowStyle, "dock")
-	}
-	if got.CloseOnSelect {
-		t.Errorf("CloseOnSelect = %v, want false", got.CloseOnSelect)
-	}
-	if got.SearchMode != "prefix" {
-		t.Errorf("SearchMode = %q, want %q", got.SearchMode, "prefix")
-	}
-	if got.HistorySize != 100 {
-		t.Errorf("HistorySize = %d, want %d", got.HistorySize, 100)
-	}
-	if got.ClipSize != 200 {
-		t.Errorf("ClipSize = %d, want %d", got.ClipSize, 200)
-	}
-}
-
-func TestLoadPluginsAndCommands(t *testing.T) {
-	path := writeConf(t, `
 [plugins]
 recent-apps; clipboard-history
-
-[commands]
-reboot = systemctl reboot
-shutdown = systemctl poweroff
 `)
-
 	got, err := Load(path)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
-
-	if len(got.Plugins) != 2 {
-		t.Errorf("Plugins = %v, want 2 plugins", got.Plugins)
-	}
-	if !reflect.DeepEqual(got.Plugins, []string{"recent-apps", "clipboard-history"}) {
-		t.Errorf("Plugins = %v, want [recent-apps clipboard-history]", got.Plugins)
-	}
-	if len(got.Commands) != 2 {
-		t.Errorf("Commands = %v, want 2 commands", got.Commands)
-	}
-	if got.Commands["reboot"] != "systemctl reboot" {
-		t.Errorf("Commands[reboot] = %q, want %q", got.Commands["reboot"], "systemctl reboot")
+	if len(got.Warnings) != 0 {
+		t.Errorf("Warnings = %q, want none", got.Warnings)
 	}
 }
 
-func TestSaveAndReload(t *testing.T) {
-	// Build a config with all the new fields
-	c := Default()
-	c.ThemeName = "nord"
-	c.Layout = "horizontal"
-	c.Font = "Monospace"
-	c.FontSize = 18
-	c.Width = 1000
-	c.Height = 700
-	c.Position = "left"
-	c.WindowStyle = "panel"
-	c.CloseOnSelect = false
-	c.SearchMode = "prefix"
-	c.HistorySize = 75
-	c.ClipSize = 150
-	c.Groups["Work"] = []string{"slack", "zoom"}
-	c.Plugins = []string{"recent-apps"}
-	c.Commands["reboot"] = "systemctl reboot"
-
-	// Save it
-	path := filepath.Join(t.TempDir(), "apptray", "config", "saved.conf")
-	if err := Save(path, c); err != nil {
-		t.Fatalf("Save returned error: %v", err)
-	}
-
-	// Reload it
-	loaded, err := Load(path)
+func TestLoadActions(t *testing.T) {
+	path := writeConf(t, `
+[actions]
+Night light = nightlight toggle
+night light.STATUS = nightlight status      # any case
+Night light.words = warm; blue light; gammastep
+Screenshot = flameshot gui
+Monitors: desk.active = autorandr --current | grep -qx desk
+Monitors: desk = autorandr --load desk
+Scale 1.5x = xrandr --dpi 144
+`)
+	got, err := Load(path)
 	if err != nil {
-		t.Fatalf("Load of saved config returned error: %v", err)
+		t.Fatalf("Load returned error: %v", err)
 	}
-
-	if loaded.ThemeName != c.ThemeName {
-		t.Errorf("ThemeName = %q, want %q", loaded.ThemeName, c.ThemeName)
+	want := []action.Action{
+		{Name: "Night light", Command: "nightlight toggle", Status: "nightlight status",
+			Words: []string{"warm", "blue light", "gammastep"}},
+		{Name: "Screenshot", Command: "flameshot gui"},
+		// In the order first seen, even though its .active line came first.
+		{Name: "Monitors: desk", Command: "autorandr --load desk", Active: "autorandr --current | grep -qx desk"},
+		// Only .status, .active and .words are special: other dots are name.
+		{Name: "Scale 1.5x", Command: "xrandr --dpi 144"},
 	}
-	if loaded.Layout != c.Layout {
-		t.Errorf("Layout = %q, want %q", loaded.Layout, c.Layout)
+	if !reflect.DeepEqual(got.Actions, want) {
+		t.Errorf("Actions =\n%+v\nwant\n%+v", got.Actions, want)
 	}
-	if loaded.Font != c.Font {
-		t.Errorf("Font = %q, want %q", loaded.Font, c.Font)
-	}
-	if loaded.FontSize != c.FontSize {
-		t.Errorf("FontSize = %d, want %d", loaded.FontSize, c.FontSize)
-	}
-	if loaded.Width != c.Width {
-		t.Errorf("Width = %d, want %d", loaded.Width, c.Width)
-	}
-	if loaded.Height != c.Height {
-		t.Errorf("Height = %d, want %d", loaded.Height, c.Height)
-	}
-	if loaded.Position != c.Position {
-		t.Errorf("Position = %q, want %q", loaded.Position, c.Position)
-	}
-	if loaded.WindowStyle != c.WindowStyle {
-		t.Errorf("WindowStyle = %q, want %q", loaded.WindowStyle, c.WindowStyle)
-	}
-	if loaded.CloseOnSelect != c.CloseOnSelect {
-		t.Errorf("CloseOnSelect = %v, want %v", loaded.CloseOnSelect, c.CloseOnSelect)
-	}
-	if loaded.SearchMode != c.SearchMode {
-		t.Errorf("SearchMode = %q, want %q", loaded.SearchMode, c.SearchMode)
-	}
-	if loaded.HistorySize != c.HistorySize {
-		t.Errorf("HistorySize = %d, want %d", loaded.HistorySize, c.HistorySize)
-	}
-	if loaded.ClipSize != c.ClipSize {
-		t.Errorf("ClipSize = %d, want %d", loaded.ClipSize, c.ClipSize)
-	}
-	if !reflect.DeepEqual(loaded.Groups["Work"], c.Groups["Work"]) {
-		t.Errorf("Groups[Work] = %v, want %v", loaded.Groups["Work"], c.Groups["Work"])
-	}
-	if len(loaded.Plugins) != 1 || loaded.Plugins[0] != "recent-apps" {
-		t.Errorf("Plugins = %v, want [recent-apps]", loaded.Plugins)
-	}
-	if loaded.Commands["reboot"] != "systemctl reboot" {
-		t.Errorf("Commands[reboot] = %q, want %q", loaded.Commands["reboot"], "systemctl reboot")
+	if len(got.Warnings) != 0 {
+		t.Errorf("Warnings = %q, want none", got.Warnings)
 	}
 }
 
-func TestValidate(t *testing.T) {
-	tests := []struct {
-		name      string
-		config    Config
-		wantWarns int
-	}{
-		{
-			"all defaults are valid",
-			Default(),
-			0,
-		},
-		{
-			"unknown theme warns",
-			Config{ThemeName: "unknown-theme", Layout: "vertical"},
-			1,
-		},
-		{
-			"invalid layout warns",
-			Config{ThemeName: "dark", Layout: "diagonal"},
-			1,
-		},
-		{
-			"invalid position warns",
-			Config{ThemeName: "dark", Layout: "vertical", Position: "center"},
-			1,
-		},
-		{
-			"invalid windowstyle warns",
-			Config{ThemeName: "dark", Layout: "vertical", WindowStyle: "fullscreen"},
-			1,
-		},
-		{
-			"invalid searchmode warns",
-			Config{ThemeName: "dark", Layout: "vertical", SearchMode: "regex"},
-			1,
-		},
-		{
-			"negative fontsize warns",
-			Config{ThemeName: "dark", Layout: "vertical", FontSize: -5},
-			1,
-		},
-		{
-			"multiple issues all reported",
-			Config{
-				ThemeName: "unknown", Layout: "bad", Position: "bad",
-				WindowStyle: "bad", SearchMode: "bad", FontSize: -1,
-				Width: -1, Height: -1, HistorySize: -1, ClipSize: -1,
-			},
-			10,
-		},
+// [commands] was parsed for years and never used. It now means [actions],
+// so whatever is in an old file starts working.
+func TestLoadCommandsIsActions(t *testing.T) {
+	path := writeConf(t, `
+[commands]
+Backup = restic backup ~
+`)
+	got, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
 	}
+	want := []action.Action{{Name: "Backup", Command: "restic backup ~"}}
+	if !reflect.DeepEqual(got.Actions, want) {
+		t.Errorf("Actions = %+v, want %+v", got.Actions, want)
+	}
+}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			warnings := Validate(tt.config)
-			if len(warnings) != tt.wantWarns {
-				t.Errorf("Validate returned %d warnings, want %d: %v", len(warnings), tt.wantWarns, warnings)
-			}
-		})
+func TestLoadActionsWarnings(t *testing.T) {
+	path := writeConf(t, `
+[actions]
+Orphan.status = true
+Empty =
+Twice = one
+Twice = two
+Both = x
+Both.status = true
+Both.active = true
+Screenshot flameshot gui
+`)
+	got, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+	wantWarn := []string{
+		":4: [actions] Empty is empty",
+		":6: [actions] Twice is set twice; keeping the first",
+		`:10: [actions] "Screenshot flameshot gui" has no =`,
+		":3: [actions] Orphan has no command",
+		":7: [actions] Both has both .status and .active; using .status",
+	}
+	if len(got.Warnings) != len(wantWarn) {
+		t.Fatalf("Warnings = %q, want %d of them", got.Warnings, len(wantWarn))
+	}
+	for i, w := range wantWarn {
+		if !strings.Contains(got.Warnings[i], w) {
+			t.Errorf("Warnings[%d] = %q, want it to contain %q", i, got.Warnings[i], w)
+		}
+	}
+	want := []action.Action{
+		{Name: "Twice", Command: "one"},
+		{Name: "Both", Command: "x", Status: "true"},
+	}
+	if !reflect.DeepEqual(got.Actions, want) {
+		t.Errorf("Actions = %+v, want %+v", got.Actions, want)
 	}
 }
 
@@ -560,32 +468,11 @@ func TestDefaultConfigValues(t *testing.T) {
 	if c.ThemeName != "dark" {
 		t.Errorf("ThemeName = %q, want %q", c.ThemeName, "dark")
 	}
-	if c.Layout != "vertical" {
-		t.Errorf("Layout = %q, want %q", c.Layout, "vertical")
-	}
-	if c.Font != "monospace" {
-		t.Errorf("Font = %q, want %q", c.Font, "monospace")
-	}
-	if c.FontSize != 14 {
-		t.Errorf("FontSize = %d, want %d", c.FontSize, 14)
-	}
-	if c.WindowStyle != "popup" {
-		t.Errorf("WindowStyle = %q, want %q", c.WindowStyle, "popup")
-	}
 	if c.SearchMode != "fuzzy" {
 		t.Errorf("SearchMode = %q, want %q", c.SearchMode, "fuzzy")
 	}
-	if c.HistorySize != 50 {
-		t.Errorf("HistorySize = %d, want %d", c.HistorySize, 50)
-	}
-	if c.ClipSize != 100 {
-		t.Errorf("ClipSize = %d, want %d", c.ClipSize, 100)
-	}
-	if c.Position != "top" {
-		t.Errorf("Position = %q, want %q", c.Position, "top")
-	}
-	if !c.CloseOnSelect {
-		t.Errorf("CloseOnSelect = %v, want true", c.CloseOnSelect)
+	if c.TabsAt != TabsBottom {
+		t.Errorf("TabsAt = %q, want %q", c.TabsAt, TabsBottom)
 	}
 }
 
