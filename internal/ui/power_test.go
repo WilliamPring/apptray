@@ -33,7 +33,7 @@ func openPowerView(t *testing.T) (view, func() bool) {
 		{Key: "lock", Title: "Lock screen", Command: "true"},
 		{Key: "reboot", Title: "Reboot", Command: "true", Confirm: true},
 	}
-	v := build(w, m, launcher.TabPower, "")
+	v := build(w, m, launcher.TabSystem, "")
 	return v, func() bool { return isClosed }
 }
 

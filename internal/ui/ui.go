@@ -4,9 +4,12 @@ import (
 	"fmt"
 	"image/color"
 	"log"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
@@ -17,6 +20,7 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
+	"apptray/internal/action"
 	"apptray/internal/config"
 	"apptray/internal/launcher"
 	"apptray/internal/wm"
@@ -68,7 +72,17 @@ func (e *searchEntry) TypedShortcut(s fyne.Shortcut) {
 // shortcuts when something other than Shift is held, so Shift-Tab arrives at
 // TypedKey looking exactly like Tab. The desktop driver does track modifiers,
 // though, and updates them before it delivers the key, so we ask it.
-func shiftHeld() bool { return held(fyne.KeyModifierShift) }
+//
+// A variable so tests, whose driver tracks no modifiers, can hold Shift.
+var shiftHeld = func() bool { return held(fyne.KeyModifierShift) }
+
+// background runs f on a goroutine of its own: a setting's check, which
+// can take up to a second. f hands what it found back with fyne.Do.
+//
+// A variable so tests can run f in place. Fyne's test driver runs fyne.Do
+// on whichever goroutine calls it, not on one of its own as the real
+// driver does, so a real goroutine there would race the test.
+var background = func(f func()) { go f() }
 
 // ctrlHeld reports whether Ctrl is down right now: see shiftHeld.
 func ctrlHeld() bool { return held(fyne.KeyModifierControl) }
@@ -79,7 +93,8 @@ func held(m fyne.KeyModifier) bool {
 }
 
 // row is one line of the list: a number (Windows tab), a mark, the title,
-// and on the right a subtitle or badges.
+// and on the right a subtitle or badges. Or, on the System tab, the name of
+// the section below it: a header.
 //
 // It handles its own taps so that a click activates the row, the way Enter
 // does. Leaving clicks to the List does not work for two reasons: List.Select
@@ -88,7 +103,7 @@ func held(m fyne.KeyModifier) bool {
 type row struct {
 	widget.BaseWidget
 	num     *canvas.Text      // 1-9 on the Windows tab: Ctrl+N picks the row
-	mark    *canvas.Text      // ★ pinned, › command; blank for the rest
+	mark    *canvas.Text      // ★ pinned, › command, ! asks twice; blank for the rest
 	tile    *canvas.Rectangle // a window's app: a coloured square, until icons
 	initial *canvas.Text
 	title   *widget.RichText // rich: the name, then the detail lighter
@@ -107,6 +122,8 @@ type rowKey struct {
 	pinned, urgent, current, folder bool
 	confirm                         bool
 	count                           int
+	state                           string
+	stateOn, setting                bool
 }
 
 func newRow() *row {
@@ -151,7 +168,8 @@ func newRow() *row {
 // and every move of the selection, when most of them have not changed.
 func (r *row) set(item launcher.Item, number string) {
 	key := rowKey{number, item.Title, item.Detail, item.Subtitle, item.Kind,
-		item.Pinned, item.Urgent, item.Current, item.Folder != "", item.Confirm != "", item.Count}
+		item.Pinned, item.Urgent, item.Current, item.Folder != "", item.Confirm != "", item.Count,
+		item.State, item.StateOn, item.Check != nil}
 	if key == r.shows {
 		return
 	}
@@ -171,7 +189,17 @@ func (r *row) set(item launcher.Item, number string) {
 
 	// The right-hand side first: what is left of the row is the title's.
 	r.right.Objects = nil
-	if item.Kind == launcher.KindWindow {
+	if item.Kind == launcher.KindHeader {
+		// A label for the rows below, not a row: small, dim, nothing else.
+		r.title.Segments = []widget.RichTextSegment{&widget.TextSegment{Text: item.Title, Style: headerStyle}}
+		r.title.Truncation = fyne.TextTruncateOff
+		r.title.Refresh()
+		r.right.Refresh()
+		r.box.Refresh()
+		return
+	}
+	switch {
+	case item.Kind == launcher.KindWindow:
 		if item.Urgent {
 			accent := theme.Color(theme.ColorNamePrimary)
 			r.right.Add(badge("needs you", accent, contrast(accent), true))
@@ -183,7 +211,16 @@ func (r *row) set(item launcher.Item, number string) {
 			r.right.Add(container.NewCenter(t))
 		}
 		r.right.Add(badge(item.Subtitle, theme.Color(theme.ColorNameInputBackground), muted, false))
-	} else {
+	case item.State != "":
+		// A setting's state: filled with the accent when it is on, so the
+		// settings that are on stand out down the list.
+		bg, fg := theme.Color(theme.ColorNameInputBackground), muted
+		if item.StateOn {
+			bg = theme.Color(theme.ColorNamePrimary)
+			fg = contrast(bg)
+		}
+		r.right.Add(badge(item.State, bg, fg, true))
+	default:
 		r.sub.Segments = []widget.RichTextSegment{&widget.TextSegment{Text: subtitle(item), Style: dimStyle}}
 		r.sub.Refresh()
 		r.right.Add(r.sub)
@@ -213,7 +250,8 @@ func (r *row) set(item launcher.Item, number string) {
 	r.box.Refresh()
 }
 
-// badge is a small rounded label: a window's workspace, or "needs you".
+// badge is a small rounded label: a window's workspace, "needs you", or a
+// setting's state.
 func badge(text string, bg, fg color.Color, bold bool) fyne.CanvasObject {
 	t := canvas.NewText(text, fg)
 	t.TextSize = theme.TextSize() * 0.8
@@ -365,17 +403,33 @@ func New(th config.Theme) *Launcher {
 	return &Launcher{app: a, window: a.NewWindow(wm.Self)}
 }
 
-// Run shows the launcher on startTab, with startQuery already typed into
-// the search box, and blocks until it is closed. requests carries the -mode
-// of each apptray started while this one is open (see view.request); a nil
+// Run shows the launcher in mode, a -mode value that launcher.ParseMode
+// accepts, and blocks until it is closed. requests carries the -mode of
+// each apptray started while this one is open (see view.request); a nil
 // channel never delivers. It returns how the launcher was left.
-func (l *Launcher) Run(m launcher.Model, startTab launcher.Tab, startQuery string, requests <-chan string) Result {
+func (l *Launcher) Run(m launcher.Model, mode string, requests <-chan string) Result {
 	a, w := l.app, l.window
+	startTab, startQuery, _ := launcher.ParseMode(mode)
 	v := build(w, m, startTab, startQuery)
+	if k, ok := launcher.ModeFocus(mode); ok {
+		v.focus(k)
+	}
 	shown := false
 	a.Lifecycle().SetOnEnteredForeground(func() {
-		if !shown && l.OnShown != nil {
-			l.OnShown()
+		if !shown {
+			if l.OnShown != nil {
+				l.OnShown()
+			}
+			if action.AnySetting(m.Actions) {
+				// Asked once the window is up, all at once and in the
+				// background, so a slow check never holds the window back.
+				// The states fill in when they come; one that never does
+				// leaves its row showing no state.
+				background(func() {
+					states := action.CheckAll(m.Actions, launcher.CheckTimeout)
+					fyne.Do(func() { v.setStates(states) })
+				})
+			}
 		}
 		shown = true
 	})
@@ -400,11 +454,16 @@ type view struct {
 	input   *searchEntry // holds the focus and receives every key
 	list    *widget.List
 	crumb   *widget.RichText // where you are, the row count, and any message
+	hint    *widget.RichText // the key reminder under the list
 	content fyne.CanvasObject
 	// request handles another apptray key pressed while this one is open:
 	// it switches to that -mode, or closes if it shows that mode already.
 	request func(mode string)
-	result  *Result // how it was left, filled in as it closes
+	// focus selects the first row of a kind: Lock screen, for -mode power.
+	focus func(launcher.Kind)
+	// setStates shows what the settings' checks said, by name.
+	setStates func(map[string]action.State)
+	result    *Result // how it was left, filled in as it closes
 }
 
 // heightFor is the window height that shows exactly n rows: never a row cut
@@ -424,6 +483,10 @@ func (v view) heightFor(n int) float32 {
 // (Search with ">" typed).
 func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery string) view {
 	m = m.Prepared() // rows are rebuilt at every key: work out what can be once
+	m.States = maps.Clone(m.States)
+	if m.States == nil {
+		m.States = map[string]action.State{} // filled in as checks answer
+	}
 	cfg, st := m.Config, m.Store
 	// The whole window is derived from these. Every key handler changes one
 	// of them and then calls refresh.
@@ -447,17 +510,31 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 	// Declared ahead of their values because the closures below refer to
 	// each other: a row's tap calls activate, activate refreshes the list.
 	var (
-		list     *widget.List
-		activate func(inTerminal bool)
-		buttons  []*tabButton
+		list       *widget.List
+		activate   func(inTerminal bool)
+		updateHint func()
+		buttons    []*tabButton
 	)
 	input := newSearchEntry()
 	breadcrumb := widget.NewRichText()     // rich, so the count can be lighter
 	var crumbOnly []widget.RichTextSegment // the breadcrumb without the status
 	breadcrumb.Truncation = fyne.TextTruncateEllipsis
 	hint := widget.NewRichText() // the key reminder, in the same lighter text as the counts
-	setHint := func(text string) {
+	// Cut short rather than widening the window: it can end in a command
+	// of any length.
+	hint.Truncation = fyne.TextTruncateEllipsis
+	hintShows := ""
+	// setHint shows text, then command, if any, in monospace: what Enter
+	// will run.
+	setHint := func(text, command string) {
+		if text+"\x00"+command == hintShows {
+			return // it is set at every move: refill only on a change
+		}
+		hintShows = text + "\x00" + command
 		hint.Segments = []widget.RichTextSegment{&widget.TextSegment{Text: text, Style: dimStyle}}
+		if command != "" {
+			hint.Segments = append(hint.Segments, &widget.TextSegment{Text: command, Style: codeStyle})
+		}
 		hint.Refresh()
 	}
 	empty := widget.NewRichText() // shown over the list when it has no rows
@@ -475,6 +552,10 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 			// Rows are recycled as the list scrolls, so the tap handler is
 			// rebound to this index every time the row is filled in.
 			r.onTap = func() {
+				if i < len(rows) && rows[i].Kind == launcher.KindHeader {
+					w.Canvas().Focus(input) // a header is not a thing to act on
+					return
+				}
 				selected = i
 				list.Select(i)
 				w.Canvas().Focus(input) // keep typing working after a click
@@ -483,10 +564,15 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 		},
 	)
 	list.OnSelected = func(i widget.ListItemID) {
+		if i < len(rows) && rows[i].Kind == launcher.KindHeader && selected != i {
+			list.Select(selected) // a header cannot be selected: stay put
+			return
+		}
 		selected, listSelected = i, i
 		// A click on the list gives it the keyboard focus, and a focused list
 		// keeps every key, Esc included, from the search box. Take it back.
 		w.Canvas().Focus(input)
+		updateHint()
 	}
 
 	// The one place the list is rebuilt. Every handler below ends here.
@@ -496,13 +582,17 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 		} else {
 			rows = m.Rows(tab, open, query)
 		}
-		// Back to the first row, with one refill of the list, not three:
-		// Select refills it itself (and scrolls), but does nothing at all
-		// for the row already selected, so that case refills here.
-		selected = 0
+		// Back to the first row you can act on (a header cannot be
+		// selected), with one refill of the list, not three: Select refills
+		// it itself (and scrolls), but does nothing at all for the row
+		// already selected, so that case refills here.
+		selected = firstSelectable(rows)
 		confirm, confirmRun = -1, -1
-		if len(rows) > 0 && listSelected != 0 {
-			list.Select(0)
+		if len(rows) > 0 && listSelected != selected {
+			if selected > 0 {
+				list.ScrollToTop() // so the header above it shows too
+			}
+			list.Select(selected)
 		} else {
 			list.ScrollToTop()
 			list.Refresh()
@@ -520,35 +610,15 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 			&widget.TextSegment{Text: crumb(tab, open, query), Style: widget.RichTextStyleInline},
 			&widget.TextSegment{Text: fmt.Sprintf(" (%d)", len(rows)), Style: dimStyle},
 		}
-		input.SetPlaceHolder(placeholder(tab, open))
-		switch {
-		case tagging != nil:
+		input.SetPlaceHolder(placeholder(tab, open, len(m.Actions) > 0))
+		if tagging != nil {
 			segments = []widget.RichTextSegment{&widget.TextSegment{
 				Text:  fmt.Sprintf("Tag %s: pick a group or type a new one", tagging.Title),
 				Style: widget.RichTextStyleInline,
 			}}
-			setHint("Enter add / remove · Esc cancel")
 			input.SetPlaceHolder("Group name...")
-		case tab == launcher.TabSearch && launcher.IsCommand(query):
-			setHint("Enter run · Shift+Enter in a terminal · Esc close")
-		case tab == launcher.TabWindows:
-			next := "Down next"
-			if startTab == launcher.TabWindows {
-				next = "Tab next"
-			}
-			urgent := ""
-			for _, win := range m.Windows { // all of them: Ctrl+G works whatever the filter shows
-				if win.Urgent {
-					urgent = " · Ctrl+G needs you"
-					break
-				}
-			}
-			setHint("Enter switch · Ctrl+Enter bring here · " + next + urgent + " · Shift+Del close") // the row numbers show Ctrl+1–9
-		case tab == launcher.TabPower:
-			setHint("Enter run · log out, reboot and shut down ask twice · Esc close")
-		default:
-			setHint(fmt.Sprintf("Enter open · %s pin · %s tag · > run a command · Tab next tab", cfg.Keys.Pin, cfg.Keys.Tag))
 		}
+		updateHint()
 		crumbOnly = slices.Clip(segments)
 		if status != "" {
 			segments = append(segments,
@@ -590,10 +660,58 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 
 	// current is the selected row, or false when the list is empty.
 	current := func() (launcher.Item, bool) {
-		if selected < 0 || selected >= len(rows) {
+		if selected < 0 || selected >= len(rows) || rows[selected].Kind == launcher.KindHeader {
 			return launcher.Item{}, false
 		}
 		return rows[selected], true
+	}
+
+	// The key reminder under the list: for the tab, or for the row, when
+	// what Enter does depends on it. A command of your own shows what it
+	// runs, as a power action does on its row; a setting has its state
+	// there instead.
+	updateHint = func() {
+		item, _ := current()
+		switch {
+		case tagging != nil:
+			setHint("Enter add / remove · Esc cancel", "")
+		case item.Kind == launcher.KindAction && item.Check != nil:
+			setHint("Enter run · Shift+Enter run and stay open · ", item.Command)
+		case item.Kind == launcher.KindAction:
+			setHint("Enter run · ", item.Command)
+		case tab == launcher.TabSearch && launcher.IsCommand(query):
+			setHint("Enter run · Shift+Enter in a terminal · Esc close", "")
+		case tab == launcher.TabWindows:
+			next := "Down next"
+			if startTab == launcher.TabWindows {
+				next = "Tab next"
+			}
+			urgent := ""
+			for _, win := range m.Windows { // all of them: Ctrl+G works whatever the filter shows
+				if win.Urgent {
+					urgent = " · Ctrl+G needs you"
+					break
+				}
+			}
+			setHint("Enter switch · Ctrl+Enter bring here · "+next+urgent+" · Shift+Del close", "") // the row numbers show Ctrl+1–9
+		case tab == launcher.TabSystem:
+			setHint("Enter run · log out, reboot and shut down ask twice · Esc close", "")
+		default:
+			setHint(fmt.Sprintf("Enter open · %s pin · %s tag · > run a command · Tab next tab", cfg.Keys.Pin, cfg.Keys.Tag), "")
+		}
+	}
+
+	// showStatus puts status back in the breadcrumb, after where you are,
+	// without rebuilding the list.
+	showStatus := func() {
+		segments := crumbOnly
+		if status != "" {
+			segments = append(slices.Clip(crumbOnly),
+				&widget.TextSegment{Text: "  ·  ", Style: dimStyle},
+				&widget.TextSegment{Text: status, Style: widget.RichTextStyleInline})
+		}
+		breadcrumb.Segments = segments
+		breadcrumb.Refresh()
 	}
 
 	// stopTagging puts the search box back to searching.
@@ -625,7 +743,7 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 		if len(rows) == 0 {
 			return
 		}
-		i := min(max(selected+delta, 0), len(rows)-1)
+		i := landing(rows, selected, delta)
 		selected = i
 		if confirm >= 0 || confirmRun >= 0 {
 			// The question ("Enter again to reboot") was about the row
@@ -636,20 +754,62 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 			breadcrumb.Refresh()
 		}
 		list.Select(i)
+		updateHint()
 	}
 
 	// refreshKeep refreshes but keeps the selection where it was, or as near
 	// as the list now allows: for a status message, or after closing a row.
+	// refresh selects the first row you can act on, not always row 0, so
+	// the move is from there.
 	refreshKeep := func() {
 		keep := selected
 		refresh()
-		move(keep)
+		move(keep - selected)
+	}
+
+	// setStates shows what settings' checks said. A state never changes
+	// which rows match or their order, only what they show, so the rows are
+	// redrawn where they are: the selection stays, and so does a question
+	// waiting for its second Enter.
+	setStates := func(states map[string]action.State) {
+		maps.Copy(m.States, states)
+		if tagging != nil || !slices.ContainsFunc(rows, func(r launcher.Item) bool { return r.Check != nil }) {
+			return // no setting on screen: nothing to redraw
+		}
+		rows = m.Rows(tab, open, query)
+		list.Refresh()
+	}
+
+	// recheck asks a setting its state again, in the background, after
+	// Shift+Enter ran it, then shows the answer on its row and, unless you
+	// have done something else since, in the breadcrumb: "Night light is
+	// off".
+	recheck := func(item launcher.Item) {
+		check, name, ran := item.Check, item.Title, status
+		background(func() {
+			state := check()
+			fyne.Do(func() {
+				setStates(map[string]action.State{name: state})
+				if status != ran {
+					return
+				}
+				for _, r := range rows {
+					if r.Kind == launcher.KindAction && r.Title == name && r.State != "" {
+						status = name + " is " + strings.ToLower(r.State)
+						showStatus()
+						return
+					}
+				}
+			})
+		})
 	}
 
 	// Enter asks two questions, in order: do you have a Folder? then do you
 	// have a Run? The row answers; the window never asks what kind it is.
 	// Shift+Enter (inTerminal) asks a third first: do you have a Terminal?
-	// Rows without one, such as apps, just do what Enter does.
+	// Rows without one, such as apps, just do what Enter does. Except a
+	// setting (a row with a Check): Shift+Enter runs it and keeps the window
+	// open, to see it change or to change another.
 	activate = func(inTerminal bool) {
 		item, ok := current()
 		if !ok {
@@ -688,20 +848,42 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 			if inTerminal && item.Terminal != nil {
 				run = item.Terminal
 			}
+			stay := inTerminal && item.Check != nil
+			// A command of your own that is not a setting is often a
+			// screenshot tool, which would capture apptray: out of sight
+			// first. Not a setting: it is waited on, and the window may
+			// have to say why it failed.
+			plain := item.Kind == launcher.KindAction && item.Check == nil
+			if plain {
+				w.Hide()
+			}
 			if err := run(); err != nil {
 				// Stay open and say why. Started from an i3 binding, stderr
 				// goes nowhere anyone will look, so the window says it too.
 				log.Printf("apptray: %v", err)
+				if plain {
+					w.Show()
+				}
 				status = "Could not start: " + err.Error()
-				refresh()
+				if item.Kind == launcher.KindAction {
+					status = sentence(err.Error()) // it names what failed: "Night light failed: ..."
+				}
+				refreshKeep()
+				return
+			}
+			if stay {
+				status = "Ran " + item.Title // until its state is known again
+				refreshKeep()
+				recheck(item)
 				return
 			}
 			switch item.Kind {
 			case launcher.KindWindow:
 				result.Window, result.Workspace = item.Window, item.Workspace
-			case launcher.KindPower:
+			case launcher.KindPower, launcher.KindAction:
 				// Nothing opens here: a fullscreen game goes back to
-				// fullscreen, for when you unlock or wake up.
+				// fullscreen, for when you unlock or wake up, or once the
+				// night light is on.
 			default:
 				result.Here = true // an app or a command: it opens where you are
 			}
@@ -961,6 +1143,18 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 		}
 	})
 
+	// focus selects the first row of kind k, if there is one.
+	focus := func(k launcher.Kind) {
+		for i, r := range rows {
+			if r.Kind == k {
+				selected = i
+				list.Select(i)
+				updateHint()
+				return
+			}
+		}
+	}
+
 	// Another apptray key while this one is open. $mod+Tab over Search goes
 	// to Windows; $mod+d over Search closes, so one key opens and closes.
 	// A mode counts as shown when the tab matches and so does whether a
@@ -977,15 +1171,56 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 		if q != "" {
 			setQuery(q)
 		}
+		if k, ok := launcher.ModeFocus(mode); ok {
+			focus(k)
+		}
 		w.RequestFocus()
 	}
 
 	setQuery(startQuery)
-	return view{input: input, list: list, crumb: breadcrumb, content: content, request: request, result: result}
+	return view{input: input, list: list, crumb: breadcrumb, hint: hint, content: content, request: request,
+		focus: focus, setStates: setStates, result: result}
 }
 
-// placeholder is the search box's hint while it is empty.
-func placeholder(tab launcher.Tab, open string) string {
+// firstSelectable is the first row that is not a header, or 0.
+func firstSelectable(rows []launcher.Item) int {
+	for i, r := range rows {
+		if r.Kind != launcher.KindHeader {
+			return i
+		}
+	}
+	return 0
+}
+
+// landing is where a move of delta rows from from ends: that row, kept
+// inside the list, and moved on past a header in the direction of travel,
+// or back the other way at either end, since a header cannot be selected.
+func landing(rows []launcher.Item, from, delta int) int {
+	i := min(max(from+delta, 0), len(rows)-1)
+	step := 1
+	if delta < 0 {
+		step = -1
+	}
+	for _, dir := range []int{step, -step} {
+		for j := i; j >= 0 && j < len(rows); j += dir {
+			if rows[j].Kind != launcher.KindHeader {
+				return j
+			}
+		}
+	}
+	return from
+}
+
+// sentence starts s with a capital letter: errors are written in lower
+// case, to be wrapped; the breadcrumb shows one on its own.
+func sentence(s string) string {
+	r, n := utf8.DecodeRuneInString(s)
+	return string(unicode.ToUpper(r)) + s[n:]
+}
+
+// placeholder is the search box's hint while it is empty. settings is
+// whether there are [actions], which Search finds too.
+func placeholder(tab launcher.Tab, open string, settings bool) string {
 	switch {
 	case tab == launcher.TabWindows:
 		return "Find a window..."
@@ -993,8 +1228,12 @@ func placeholder(tab launcher.Tab, open string) string {
 		return "Search " + open + "..."
 	case tab == launcher.TabBrowse:
 		return "Find a group..."
-	case tab == launcher.TabPower:
+	case tab == launcher.TabSystem && settings:
+		return "Quick settings, lock, suspend, reboot, shut down..."
+	case tab == launcher.TabSystem:
 		return "Lock, suspend, log out, reboot, shut down..."
+	case settings:
+		return "Search windows, apps and settings, or type > to run a command"
 	}
 	return "Search windows and apps, or type > to run a command"
 }
@@ -1019,13 +1258,14 @@ func pressed(s *fynedesktop.CustomShortcut, k config.Shortcut) bool {
 }
 
 // mark is what goes in a row's left-hand column, and its colour: a star for
-// a pinned app, a chevron for a command. A window has its tile there instead;
+// a pinned app, a chevron for a command (yours from [actions] too). A
+// window has its tile there instead, and a setting its state on the right;
 // everything else leaves the column blank.
 func mark(item launcher.Item) (string, color.Color) {
 	switch {
 	case item.Pinned:
 		return "★", theme.Color(theme.ColorNamePrimary)
-	case item.Kind == launcher.KindCommand:
+	case item.Kind == launcher.KindCommand, item.Kind == launcher.KindAction && item.Check == nil:
 		return "›", theme.Color(theme.ColorNamePlaceHolder)
 	case item.Confirm != "":
 		return "!", theme.Color(theme.ColorNamePlaceHolder) // asks twice
