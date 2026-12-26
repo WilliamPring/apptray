@@ -6,6 +6,14 @@ Notable changes to apptray. The format follows [Keep a Changelog](https://keepac
 
 ### Added
 
+- **Quick settings.** `[actions]` in the config gives your own commands names: night light,
+  do not disturb, a monitor layout, a screenshot. They're listed on the System tab and found
+  in Search by name. One with `.status` is a toggle and shows On or Off; one with `.active`
+  is a choice and shows Active when in use. States are checked in the background once the
+  window is up. `Shift+Enter` runs a setting and keeps apptray open. A setting whose command
+  fails at once keeps apptray open with the reason.
+- `-mode system` opens the System tab on its first row.
+
 - **Power menu.** A Power tab (`apptray -mode power`) with lock, suspend, hibernate, log
   out, reboot and shut down. The commands are chosen to suit the machine: systemd or
   elogind, i3 or sway, and hibernate only appears when there's swap on disk. Log out,
@@ -16,6 +24,12 @@ Notable changes to apptray. The format follows [Keep a Changelog](https://keepac
 
 ### Changed
 
+- The Power tab is now **System**: Quick settings, then Session (the power actions), with
+  headings only when both have rows. `-mode power` still works, and opens it on Lock screen.
+- Secondary text (counts, subtitles, the key hint) is brightened where a theme's `muted`
+  colour was too faint to read: Tokyo Night's was 2.7:1 against its background, now 4.5:1.
+- An error from a failed launch keeps the row you tried selected.
+
 - **Much faster.** Apps, windows and saved state load in parallel while the GUI toolkit
   starts, and the `$PATH` scan waits until the window is up. Each keystroke redraws the list
   once rather than three times. In the benchmarks, the work before the window opens went
@@ -25,6 +39,12 @@ Notable changes to apptray. The format follows [Keep a Changelog](https://keepac
 - Fuzzy search finds the best placement of your letters: `code` matches the word Code in
   "Visual Studio Code" rather than letters scattered across it.
 - `.desktop` files are read in parallel, and parsing stops at the end of the main section.
+
+### Removed
+
+- Settings that were read but never did anything: `layout`, `font`, `fontsize`, `width`,
+  `height`, `position`, `windowstyle`, `closeonselect`, `historysize`, and `[plugins]`. A
+  config that still has them loads as before. `[commands]` is now read as `[actions]`.
 
 ### Fixed
 

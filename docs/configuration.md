@@ -19,6 +19,10 @@ name = nord
 [groups]
 Work = slack; zoom; code
 
+[actions]
+Night light = nightlight toggle
+Night light.status = nightlight status
+
 [power]
 lock = i3lock -c 000000
 ```
@@ -30,6 +34,7 @@ of the window. Run `apptray` from a terminal to see which line it was.
 - [Keys](#keys)
 - [Themes](#themes)
 - [Groups](#groups)
+- [Actions](#actions)
 - [Power](#power)
 
 ## Settings
@@ -111,7 +116,7 @@ accent = #e86a33
 | `background` | the window |
 | `surface` | the search box |
 | `text` | app names and what you type |
-| `muted` | secondary text: subtitles, inactive tabs, the key hint |
+| `muted` | secondary text: subtitles, inactive tabs, the key hint. If it's too faint to read on `background` (below 4.5:1), apptray moves it toward `text` until it isn't |
 | `accent` | the selected row, the active tab, stars, the search box outline |
 
 Colours are `#rrggbb`, `#rgb` or `#rrggbbaa`.
@@ -136,6 +141,57 @@ ls /usr/share/applications ~/.local/share/applications
 
 A group adds to an app's own category rather than replacing it. With `Gaming = steam;
 discord`, Discord appears under both Gaming and Internet.
+
+## Actions
+
+Commands of your own, with names. They're listed under Quick settings on the
+[System tab](usage.md#system-quick-settings-and-power) and found in Search by name:
+
+```ini
+[actions]
+# A toggle: .status says whether it's on (exit 0 = On, anything else = Off).
+Night light = nightlight toggle
+Night light.status = nightlight status
+Night light.words = warm; blue light; gammastep
+
+Do not disturb = dunstctl set-paused toggle
+Do not disturb.status = dunstctl is-paused | grep -q true
+
+# A choice: .active says whether this is the one in use (exit 0 = Active).
+Monitors: desk = autorandr --load desk
+Monitors: desk.active = autorandr --current | grep -qx desk
+Monitors: laptop = autorandr --load laptop
+Monitors: laptop.active = autorandr --current | grep -qx laptop
+
+# A plain command: no state, started and left to run.
+Screenshot = flameshot gui
+```
+
+| Line | Meaning |
+|---|---|
+| `Name = command` | what `Enter` runs. Required: the other lines go with one of these |
+| `Name.status = command` | makes it a toggle. Exit status 0 shows On, anything else Off |
+| `Name.active = command` | makes it one of a set of choices. Exit status 0 shows Active, anything else nothing |
+| `Name.words = a; b` | other words Search finds it by, besides those in its name |
+
+Commands run through `sh`, so pipes and `&&` work. The lines for one action can come in any
+order, and the name is matched without regard to case. Actions are listed in the order
+their first line appears.
+
+A setting (an action with `.status` or `.active`) behaves a little differently from a plain
+command:
+
+- apptray waits up to two seconds for its command to finish. If it fails in that time,
+  apptray stays open and shows the last line the command printed to stderr, so a toggle
+  script should print its reason there and exit non-zero. A command still running after two
+  seconds is left to run.
+- Its `.status` or `.active` command is run each time apptray opens, in the background, and
+  again after `Shift+Enter`. Keep it quick: one that takes over a second is stopped, and the
+  row shows no state.
+
+A plain command is started without waiting, as an app is.
+
+`[commands]` is read as another name for `[actions]`.
 
 ## Power
 

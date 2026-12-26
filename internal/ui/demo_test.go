@@ -15,6 +15,7 @@ import (
 	fynedesktop "fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/test"
 
+	"apptray/internal/action"
 	"apptray/internal/config"
 	"apptray/internal/desktop"
 	"apptray/internal/launcher"
@@ -49,14 +50,16 @@ func TestDocs(t *testing.T) {
 	record(t, a, filepath.Join(dir, "windows.gif"), launcher.TabWindows, windowsScript)
 	record(t, a, filepath.Join(dir, "search.gif"), launcher.TabSearch, searchScript)
 	record(t, a, filepath.Join(dir, "pins-tags.gif"), launcher.TabSearch, pinsTagsScript)
-	record(t, a, filepath.Join(dir, "power.gif"), launcher.TabPower, powerScript)
+	sys := demoModel(store.Memory())
+	sys.Actions, sys.States = demoActions()
+	recordModel(t, a, filepath.Join(dir, "system.gif"), sys, launcher.TabSystem, systemScript)
 	record(t, a, filepath.Join(dir, "demo.gif"), launcher.TabSearch, func(s *session) {
 		searchScript(s)
 		s.typing("fire", 150) // Firefox is open: switch to it, or open another
 		s.clear(30)
 		s.key(fyne.KeyTab, 170) // the Windows tab
 		s.key(fyne.KeyTab, 20)  // Browse
-		s.key(fyne.KeyTab, 90)  // Power
+		s.key(fyne.KeyTab, 90)  // System
 		s.key(fyne.KeyTab, 60)  // round to Search
 		pinsTagsScript(s)
 	})
@@ -110,9 +113,14 @@ func (s *session) typing(text string, cs int) {
 // record plays script in a fresh window and writes what it showed to out.
 // A store in memory: recording must not touch your real pins.
 func record(t *testing.T, a fyne.App, out string, tab launcher.Tab, script func(*session)) {
+	recordModel(t, a, out, demoModel(store.Memory()), tab, script)
+}
+
+// recordModel is record, in a world of your choosing.
+func recordModel(t *testing.T, a fyne.App, out string, m launcher.Model, tab launcher.Tab, script func(*session)) {
 	w := a.NewWindow("apptray")
 	defer w.Close()
-	v := build(w, demoModel(store.Memory()), tab, "")
+	v := build(w, m, tab, "")
 	w.Resize(fyne.NewSize(600, v.heightFor(8)))
 	s := &session{w: w, input: v.input}
 	script(s)
@@ -165,18 +173,36 @@ func pinsTagsScript(s *session) {
 	s.key(fyne.KeyTab, 60) // round to Search
 }
 
-// powerScript: apptray opened as a power menu (-mode power). Reboot asks
-// before it does anything, and moving away forgets the question.
-func powerScript(s *session) {
-	s.hold(150)
+// systemScript: the System tab. Quick settings with their states, then the
+// power actions; the selection steps over the headings; Reboot asks before
+// it does anything, and moving away forgets the question.
+func systemScript(s *session) {
+	s.hold(170)             // on Night light, under the heading
+	s.key(fyne.KeyDown, 30) // Do not disturb
+	s.key(fyne.KeyDown, 30) // Screenshot: the hint shows its command
+	s.key(fyne.KeyDown, 40) // over "Session" to Lock screen
 	s.key(fyne.KeyDown, 20)
 	s.key(fyne.KeyDown, 20)
 	s.key(fyne.KeyDown, 20)
 	s.key(fyne.KeyDown, 60)    // Reboot
 	s.key(fyne.KeyReturn, 200) // "Enter again to reboot"
 	s.key(fyne.KeyUp, 60)      // moving away forgets it
-	s.typing("sus", 150)       // filter by name
+	s.typing("night", 150)     // filter by name: the headings go
 	s.clear(60)
+}
+
+// demoActions are the demo's quick settings, as if their states had come
+// back: night light on, do not disturb off, and a plain command. Nothing is
+// run: the recording's one Enter, on Reboot, only asks.
+func demoActions() ([]action.Action, map[string]action.State) {
+	return []action.Action{
+		{Name: "Night light", Command: "nightlight toggle", Status: "nightlight status"},
+		{Name: "Do not disturb", Command: "dunstctl set-paused toggle", Status: "dunstctl is-paused | grep -q true"},
+		{Name: "Screenshot", Command: "flameshot gui"},
+	}, map[string]action.State{
+		"Night light":    action.On,
+		"Do not disturb": action.Off,
+	}
 }
 
 func writePNG(t *testing.T, path string, img image.Image) {

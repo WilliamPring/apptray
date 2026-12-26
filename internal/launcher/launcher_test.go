@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"apptray/internal/action"
 	"apptray/internal/config"
 	"apptray/internal/desktop"
 	"apptray/internal/power"
@@ -157,7 +158,8 @@ func TestParseMode(t *testing.T) {
 		{"categories", TabBrowse, "", true}, // the old name keeps working
 		{"run", TabSearch, ">", true},       // Search, ready for a command
 		{"  Search  ", TabSearch, "", true},
-		{"power", TabPower, "", true}, // lock, reboot, shut down...
+		{"system", TabSystem, "", true}, // quick settings, then lock, reboot...
+		{"power", TabSystem, "", true},  // the old name: the same tab, on Lock (see ModeFocus)
 		{"nope", TabSearch, "", false},
 		{"", TabSearch, "", false},
 	}
@@ -520,13 +522,13 @@ func powerFixture() []power.Action {
 		Has: func(p string) bool { return p == "systemctl" || p == "i3lock" }}, nil)
 }
 
-func TestPowerTab(t *testing.T) {
+func TestSystemTabWithOnlyPowerActions(t *testing.T) {
 	entries, cfg := fixture()
 	m := Model{Entries: entries, Config: cfg, Store: store.Memory(), Power: powerFixture()}
 
 	// Least disruptive first: one Down from the top is never Shut down.
 	want := []string{"Lock screen", "Suspend", "Hibernate", "Log out", "Reboot", "Shut down"}
-	rows := m.Rows(TabPower, "", "")
+	rows := m.Rows(TabSystem, "", "")
 	if got := titles(rows); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Power = %q, want %q", got, want)
 	}
@@ -549,14 +551,14 @@ func TestPowerTab(t *testing.T) {
 		"sleep":   {"Suspend", "Hibernate"},
 		"zzz":     nil,
 	} {
-		if got := titles(m.Rows(TabPower, "", query)); !(len(got) == 0 && want == nil) && !reflect.DeepEqual(got, want) {
+		if got := titles(m.Rows(TabSystem, "", query)); !(len(got) == 0 && want == nil) && !reflect.DeepEqual(got, want) {
 			t.Errorf("Power %q = %q, want %q", query, got, want)
 		}
 	}
-	if got := m.Empty(TabPower, "", "zzz"); got != `No power action matches "zzz"` {
+	if got := m.Empty(TabSystem, "", "zzz"); got != `No power action matches "zzz"` {
 		t.Errorf("Empty = %q", got)
 	}
-	if got := (Model{Store: store.Memory()}).Empty(TabPower, "", ""); !strings.Contains(got, "[power]") {
+	if got := (Model{Store: store.Memory()}).Empty(TabSystem, "", ""); !strings.Contains(got, "[power]") {
 		t.Errorf("Empty with no actions = %q, want a pointer to [power]", got)
 	}
 }
@@ -578,6 +580,142 @@ func TestSearchFindsPowerActionsByName(t *testing.T) {
 			if r.Kind == KindPower && !(q == "re" && r.Title == "Reboot") {
 				t.Errorf("%q brought up %s", q, r.Title)
 			}
+		}
+	}
+}
+
+// actionsFixture is a quick-settings section: a toggle, a choice and a
+// plain command, with the toggle known to be on.
+func actionsFixture() ([]action.Action, map[string]action.State) {
+	return []action.Action{
+		{Name: "Night light", Command: "nightlight toggle", Status: "nightlight status", Words: []string{"warm", "gammastep"}},
+		{Name: "Monitors: desk", Command: "autorandr --load desk", Active: "true"},
+		{Name: "Screenshot", Command: "flameshot gui"},
+	}, map[string]action.State{
+		"Night light": action.On,
+		// Monitors: desk not asked yet
+	}
+}
+
+func TestSystemTab(t *testing.T) {
+	entries, cfg := fixture()
+	acts, states := actionsFixture()
+	m := Model{Entries: entries, Config: cfg, Store: store.Memory(), Power: powerFixture(), Actions: acts, States: states}
+
+	rows := m.Rows(TabSystem, "", "")
+	want := []string{"Quick settings", "Night light", "Monitors: desk", "Screenshot",
+		"Session", "Lock screen", "Suspend", "Hibernate", "Log out", "Reboot", "Shut down"}
+	if got := titles(rows); !reflect.DeepEqual(got, want) {
+		t.Fatalf("System = %q, want %q", got, want)
+	}
+	for _, i := range []int{0, 4} {
+		if r := rows[i]; r.Kind != KindHeader || r.Run != nil || r.Folder != "" {
+			t.Errorf("%s: want a header, with nothing to run", r.Title)
+		}
+	}
+
+	night, desk, shot := rows[1], rows[2], rows[3]
+	if night.Kind != KindAction || night.Run == nil || night.Check == nil || night.ID != "" {
+		t.Errorf("Night light: want a runnable setting that cannot be pinned, got %+v", night)
+	}
+	if night.State != "On" || !night.StateOn {
+		t.Errorf("Night light state = %q (on %v), want On", night.State, night.StateOn)
+	}
+	if night.Command != "nightlight toggle" || night.Subtitle != "" {
+		t.Errorf("Night light: the command goes to the hint line (Command), not the row (Subtitle): %+v", night)
+	}
+	if desk.Check == nil || desk.State != "" {
+		t.Errorf("Monitors: desk is a setting not asked yet: want a Check and no state, got %q", desk.State)
+	}
+	if shot.Check != nil || shot.State != "" || shot.Run == nil {
+		t.Errorf("Screenshot is a plain command: want a Run, no Check, no state")
+	}
+
+	// A filter that leaves one section drops both headers.
+	if got := titles(m.Rows(TabSystem, "", "warm")); !reflect.DeepEqual(got, []string{"Night light"}) {
+		t.Errorf("warm = %q, want Night light alone, with no header", got)
+	}
+	if got := titles(m.Rows(TabSystem, "", "reb")); !reflect.DeepEqual(got, []string{"Reboot"}) {
+		t.Errorf("reb = %q, want Reboot alone, with no header", got)
+	}
+	if got := m.Empty(TabSystem, "", "zzz"); got != `No setting or power action matches "zzz"` {
+		t.Errorf("Empty = %q", got)
+	}
+	if got := (Model{Store: store.Memory(), Actions: acts}).Rows(TabSystem, "", ""); len(got) != 3 || got[0].Kind == KindHeader {
+		t.Errorf("actions and no power actions = %q, want the three actions, no header", titles(got))
+	}
+}
+
+func TestActionStates(t *testing.T) {
+	toggle := action.Action{Name: "Night light", Command: "x", Status: "x"}
+	choice := action.Action{Name: "Monitors: desk", Command: "x", Active: "x"}
+	for _, tt := range []struct {
+		a      action.Action
+		s      action.State
+		want   string
+		wantOn bool
+	}{
+		{toggle, action.On, "On", true},
+		{toggle, action.Off, "Off", false},
+		{toggle, action.Unknown, "", false},
+		{choice, action.On, "Active", true},
+		{choice, action.Off, "", false},
+	} {
+		m := Model{Store: store.Memory(), Actions: []action.Action{tt.a}, States: map[string]action.State{tt.a.Name: tt.s}}
+		r := m.Rows(TabSystem, "", "")[0]
+		if r.State != tt.want || r.StateOn != tt.wantOn {
+			t.Errorf("%s in state %v: row shows %q (on %v), want %q (on %v)", tt.a.Name, tt.s, r.State, r.StateOn, tt.want, tt.wantOn)
+		}
+	}
+}
+
+func TestSettingRunReportsFailure(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	m := Model{Store: store.Memory(), Actions: []action.Action{
+		{Name: "Night light", Command: "echo gammastep is not installed >&2; exit 1", Status: "false"},
+	}}
+	err := m.Rows(TabSystem, "", "")[0].Run()
+	if err == nil || err.Error() != "Night light failed: gammastep is not installed" {
+		t.Errorf("Run = %v, want the name and the command's own reason", err)
+	}
+}
+
+func TestSearchFindsActionsByName(t *testing.T) {
+	entries, cfg := fixture()
+	acts, states := actionsFixture()
+	m := Model{Entries: entries, Config: cfg, Store: store.Memory(), Power: powerFixture(), Actions: acts, States: states}
+
+	// After any app that matches, before the power actions and the run row.
+	if got := titles(m.Rows(TabSearch, "", "night")); !reflect.DeepEqual(got, []string{"Night light", "Run: night"}) {
+		t.Errorf("night = %q", got)
+	}
+	if got := titles(m.Rows(TabSearch, "", "gammastep")); !reflect.DeepEqual(got, []string{"Night light", "Run: gammastep"}) {
+		t.Errorf("gammastep = %q, want Night light, by its words", got)
+	}
+	if got := titles(m.Rows(TabSearch, "", "desk")); !reflect.DeepEqual(got, []string{"Monitors: desk", "Run: desk"}) {
+		t.Errorf("desk = %q, want Monitors: desk, by a word in its name", got)
+	}
+	// The same strict rule as the power actions: a word must start with it.
+	for _, r := range m.Rows(TabSearch, "", "ig") {
+		if r.Kind == KindAction {
+			t.Errorf("ig brought up %s", r.Title)
+		}
+	}
+	// And no header in Search, ever.
+	for _, r := range m.Rows(TabSearch, "", "s") {
+		if r.Kind == KindHeader {
+			t.Errorf("a header in Search: %s", r.Title)
+		}
+	}
+}
+
+func TestModeFocus(t *testing.T) {
+	if k, ok := ModeFocus("Power"); !ok || k != KindPower {
+		t.Errorf("ModeFocus(power) = %v, %v; want the first power action", k, ok)
+	}
+	for _, mode := range []string{"system", "search", "windows", ""} {
+		if _, ok := ModeFocus(mode); ok {
+			t.Errorf("ModeFocus(%q) moved off the first row", mode)
 		}
 	}
 }
