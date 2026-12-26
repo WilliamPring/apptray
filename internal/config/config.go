@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"apptray/internal/action"
 	"apptray/internal/desktop"
 	"apptray/internal/power"
 )
@@ -50,20 +51,9 @@ var friendly = map[string]string{
 
 // Config is the parsed contents of apptray.conf.
 type Config struct {
-	ThemeName     string // theme name from [theme] name = ...
-	Layout        string // "horizontal" | "vertical"
-	Font          string
-	FontSize      int
-	Width         int
-	Height        int
-	Position      string // "top" | "bottom" | "left" | "right"
-	WindowStyle   string // "popup" | "dock" | "panel"
-	CloseOnSelect bool
-	SearchMode    string // "fuzzy" | "prefix"
-	HistorySize   int
-	ClipSize      int
-	Plugins       []string
-	Commands      map[string]string // custom power actions
+	ThemeName  string // theme name from [theme] name = ..., or [settings] theme
+	SearchMode string // "fuzzy" | "prefix"
+	ClipSize   int    // how many entries >clipboard lists
 
 	TabsAt         string // TabsBottom (default) or TabsTop
 	CloseOnUnfocus bool
@@ -71,8 +61,12 @@ type Config struct {
 	// Power holds the [power] lines: an action's key ("lock", "reboot"...)
 	// -> the command that does it, or "off" to hide it. See power.Actions.
 	Power map[string]string
-	Keys  Keys  // the rebindable shortcuts, from [keys]
-	Theme Theme // colours, from [theme]
+	// Actions are the [actions] lines, in the order they were written:
+	// commands of your own, found in Search and listed under Quick settings
+	// on the System tab. See package action.
+	Actions []action.Action
+	Keys    Keys  // the rebindable shortcuts, from [keys]
+	Theme   Theme // colours, from [theme]
 
 	// Warnings are problems Load worked around, such as a key binding it
 	// could not read. Not errors: a typo should never stop apptray opening.
@@ -85,19 +79,11 @@ type Config struct {
 func Default() Config {
 	return Config{
 		ThemeName:      "dark",
-		Layout:         "vertical",
-		Font:           "monospace",
-		FontSize:       14,
-		WindowStyle:    "popup",
 		SearchMode:     "fuzzy",
-		HistorySize:    50,
 		ClipSize:       100,
-		Position:       "top",
 		TabsAt:         TabsBottom,
-		CloseOnSelect:  true,
 		CloseOnUnfocus: false,
 		Groups:         map[string][]string{},
-		Commands:       map[string]string{},
 		Power:          map[string]string{},
 		Keys:           DefaultKeys(),
 	}
@@ -138,8 +124,23 @@ func Load(path string) (Config, error) {
 	// themeName "" means no [theme] name: keep [settings] theme, or the default.
 	themeName, themeOver := "", Theme{}
 	n := 0 // line number, for warnings
-	warn := func(format string, args ...any) {
-		c.Warnings = append(c.Warnings, fmt.Sprintf("%s:%d: ", path, n)+fmt.Sprintf(format, args...))
+	warnAt := func(line int, format string, args ...any) {
+		c.Warnings = append(c.Warnings, fmt.Sprintf("%s:%d: ", path, line)+fmt.Sprintf(format, args...))
+	}
+	warn := func(format string, args ...any) { warnAt(n, format, args...) }
+	// [actions]: an action's lines ("Night light", "Night light.status"...)
+	// can come in any order, so each is gathered here by name and checked
+	// once the whole file is read.
+	var acts []*actionLines
+	actionNamed := func(name string) *actionLines {
+		for _, a := range acts {
+			if strings.EqualFold(a.Name, name) {
+				return a
+			}
+		}
+		a := &actionLines{Action: action.Action{Name: name}, line: n}
+		acts = append(acts, a)
+		return a
 	}
 
 	scanner := bufio.NewScanner(f)
@@ -161,7 +162,10 @@ func Load(path string) (Config, error) {
 		key, value, found := strings.Cut(line, "=")
 		key = strings.TrimSpace(key)
 		value = strings.TrimSpace(value)
-		if !found && section != "plugins" {
+		if !found {
+			if section == "actions" || section == "commands" {
+				warn("[%s] %q has no =; write it as  Name = command", section, line)
+			}
 			continue
 		}
 
@@ -187,71 +191,44 @@ func Load(path string) (Config, error) {
 				} else {
 					c.ThemeName = strings.ToLower(strings.TrimSpace(value))
 				}
-			case "layout":
-				if v := strings.ToLower(value); v == "horizontal" || v == "vertical" {
-					c.Layout = v
-				}
-			case "font":
-				c.Font = value
-			case "fontsize":
-				if v, err := parsePositiveInt(value); err == nil {
-					c.FontSize = v
-				}
-			case "width":
-				if v, err := parsePositiveInt(value); err == nil {
-					c.Width = v
-				}
-			case "height":
-				if v, err := parsePositiveInt(value); err == nil {
-					c.Height = v
-				}
-			case "position":
-				v := strings.ToLower(value)
-				if v == "top" || v == "bottom" || v == "left" || v == "right" {
-					c.Position = v
-				}
-			case "windowstyle":
-				v := strings.ToLower(value)
-				if v == "popup" || v == "dock" || v == "panel" {
-					c.WindowStyle = v
-				}
-			case "closeonselect":
-				switch strings.ToLower(value) {
-				case "true", "yes", "on":
-					c.CloseOnSelect = true
-				case "false", "no", "off":
-					c.CloseOnSelect = false
-				}
 			case "searchmode":
 				v := strings.ToLower(value)
 				if v == "fuzzy" || v == "prefix" {
 					c.SearchMode = v
-				}
-			case "historysize":
-				if v, err := parsePositiveInt(value); err == nil {
-					c.HistorySize = v
 				}
 			case "clipsize":
 				if v, err := parsePositiveInt(value); err == nil {
 					c.ClipSize = v
 				}
 			}
-		case "plugins":
-			// Lines without "=" put the whole line in key
-			line := key
-			if !found {
-				line = key
+		case "actions", "commands": // [commands] is its old name
+			name, field := splitActionKey(key)
+			if name == "" {
+				warn("[%s] line has no name before the =", section)
+				continue
 			}
-			for _, plugin := range strings.Split(line, ";") {
-				plugin = strings.TrimSpace(plugin)
-				if plugin != "" {
-					c.Plugins = append(c.Plugins, plugin)
-				}
+			if value == "" {
+				warn("[%s] %s is empty", section, key)
+				continue
 			}
-		case "commands":
-			if value != "" {
-				c.Commands[key] = value
+			a := actionNamed(name)
+			var target *string
+			switch field {
+			case "":
+				target = &a.Command
+			case "status":
+				target = &a.Status
+			case "active":
+				target = &a.Active
+			case "words":
+				a.Words = append(a.Words, splitIDs(value)...)
+				continue
 			}
+			if *target != "" {
+				warn("[%s] %s is set twice; keeping the first", section, key)
+				continue
+			}
+			*target = value
 		case "power":
 			k, ok := power.Canonical(key)
 			switch {
@@ -310,10 +287,43 @@ func Load(path string) (Config, error) {
 	base, _ := LookupTheme(c.ThemeName)
 	c.Theme = base.over(themeOver)
 
+	for _, a := range acts {
+		switch {
+		case a.Command == "":
+			warnAt(a.line, "[actions] %s has no command: add a line  %s = <command>", a.Name, a.Name)
+			continue
+		case a.Status != "" && a.Active != "":
+			warnAt(a.line, "[actions] %s has both .status and .active; using .status", a.Name)
+			a.Active = ""
+		}
+		c.Actions = append(c.Actions, a.Action)
+	}
+
 	if c.Keys.Pin == c.Keys.Tag {
 		c.Warnings = append(c.Warnings, fmt.Sprintf("%s: pin and tag are both %s; that key will only pin", path, c.Keys.Pin))
 	}
 	return c, nil
+}
+
+// actionLines is one [actions] entry while Load gathers its lines.
+type actionLines struct {
+	action.Action
+	line int // where its first line is, for warnings
+}
+
+// splitActionKey splits an [actions] key into the action's name and which
+// of its lines this is: "Night light.status" gives ("Night light",
+// "status"), and a plain "Night light", the command, gives ("Night
+// light", ""). Only the three suffixes are special, so a name may still
+// have a dot in it: "Scale 1.5x".
+func splitActionKey(key string) (name, field string) {
+	for _, f := range []string{"status", "active", "words"} {
+		suffix := "." + f
+		if len(key) > len(suffix) && strings.EqualFold(key[len(key)-len(suffix):], suffix) {
+			return strings.TrimSpace(key[:len(key)-len(suffix)]), f
+		}
+	}
+	return key, ""
 }
 
 // splitIDs turns "slack; zoom; code" into ["slack" "zoom" "code"].
@@ -384,121 +394,4 @@ func parsePositiveInt(s string) (int, error) {
 		return 0, fmt.Errorf("want positive integer")
 	}
 	return n, nil
-}
-
-// Save writes the config back to path.
-func Save(path string, c Config) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	var buf strings.Builder
-	writeSection(&buf, "settings")
-	if c.ThemeName != "" {
-		fmt.Fprintf(&buf, "theme = %s\n", c.ThemeName)
-	}
-	if c.Layout != "" {
-		fmt.Fprintf(&buf, "layout = %s\n", c.Layout)
-	}
-	if c.Font != "" {
-		fmt.Fprintf(&buf, "font = %s\n", c.Font)
-	}
-	if c.FontSize > 0 {
-		fmt.Fprintf(&buf, "fontsize = %d\n", c.FontSize)
-	}
-	if c.Width > 0 {
-		fmt.Fprintf(&buf, "width = %d\n", c.Width)
-	}
-	if c.Height > 0 {
-		fmt.Fprintf(&buf, "height = %d\n", c.Height)
-	}
-	if c.Position != "" {
-		fmt.Fprintf(&buf, "position = %s\n", c.Position)
-	}
-	if c.WindowStyle != "" {
-		fmt.Fprintf(&buf, "windowstyle = %s\n", c.WindowStyle)
-	}
-	if c.CloseOnSelect {
-		fmt.Fprintf(&buf, "closeonselect = true\n")
-	} else {
-		fmt.Fprintf(&buf, "closeonselect = false\n")
-	}
-	if c.SearchMode != "" {
-		fmt.Fprintf(&buf, "searchmode = %s\n", c.SearchMode)
-	}
-	if c.HistorySize > 0 {
-		fmt.Fprintf(&buf, "historysize = %d\n", c.HistorySize)
-	}
-	if c.ClipSize > 0 {
-		fmt.Fprintf(&buf, "clipsize = %d\n", c.ClipSize)
-	}
-	if c.TabsAt != "" {
-		fmt.Fprintf(&buf, "tabs = %s\n", c.TabsAt)
-	}
-	if c.CloseOnUnfocus {
-		fmt.Fprintf(&buf, "unfocus = close\n")
-	} else {
-		fmt.Fprintf(&buf, "unfocus = stay\n")
-	}
-	writeSection(&buf, "groups")
-	for name, ids := range c.Groups {
-		fmt.Fprintf(&buf, "%s = %s\n", name, strings.Join(ids, "; "))
-	}
-	writeSection(&buf, "theme")
-	fmt.Fprintf(&buf, "name = %s\n", c.ThemeName)
-	writeSection(&buf, "keys")
-	fmt.Fprintf(&buf, "pin = %s\n", c.Keys.Pin)
-	fmt.Fprintf(&buf, "tag = %s\n", c.Keys.Tag)
-	writeSection(&buf, "plugins")
-	if len(c.Plugins) > 0 {
-		fmt.Fprintf(&buf, "%s\n", strings.Join(c.Plugins, "; "))
-	}
-	writeSection(&buf, "commands")
-	for name, cmd := range c.Commands {
-		fmt.Fprintf(&buf, "%s = %s\n", name, cmd)
-	}
-	return os.WriteFile(path, []byte(buf.String()), 0o600)
-}
-
-func writeSection(buf *strings.Builder, name string) {
-	if buf.Len() > 0 {
-		buf.WriteString("\n")
-	}
-	fmt.Fprintf(buf, "[%s]\n", name)
-}
-
-// Validate checks the config and returns any issues as warnings.
-func Validate(c Config) []string {
-	var warnings []string
-	if _, ok := LookupTheme(c.ThemeName); !ok {
-		warnings = append(warnings, fmt.Sprintf("unknown theme %q; want one of: %s", c.ThemeName, strings.Join(ThemeNames(), ", ")))
-	}
-	if c.Layout != "" && c.Layout != "horizontal" && c.Layout != "vertical" {
-		warnings = append(warnings, fmt.Sprintf("invalid layout %q; want horizontal or vertical", c.Layout))
-	}
-	if c.FontSize < 0 {
-		warnings = append(warnings, "fontsize must be non-negative")
-	}
-	if c.Width < 0 {
-		warnings = append(warnings, "width must be non-negative")
-	}
-	if c.Height < 0 {
-		warnings = append(warnings, "height must be non-negative")
-	}
-	if c.Position != "" && c.Position != "top" && c.Position != "bottom" && c.Position != "left" && c.Position != "right" {
-		warnings = append(warnings, fmt.Sprintf("invalid position %q; want top, bottom, left, or right", c.Position))
-	}
-	if c.WindowStyle != "" && c.WindowStyle != "popup" && c.WindowStyle != "dock" && c.WindowStyle != "panel" {
-		warnings = append(warnings, fmt.Sprintf("invalid windowstyle %q; want popup, dock, or panel", c.WindowStyle))
-	}
-	if c.SearchMode != "" && c.SearchMode != "fuzzy" && c.SearchMode != "prefix" {
-		warnings = append(warnings, fmt.Sprintf("invalid searchmode %q; want fuzzy or prefix", c.SearchMode))
-	}
-	if c.HistorySize < 0 {
-		warnings = append(warnings, "historysize must be non-negative")
-	}
-	if c.ClipSize < 0 {
-		warnings = append(warnings, "clipsize must be non-negative")
-	}
-	return warnings
 }

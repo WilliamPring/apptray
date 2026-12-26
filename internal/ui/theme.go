@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image/color"
+	"math"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -54,7 +55,10 @@ func (t appTheme) lookup(name fyne.ThemeColorName) color.Color {
 		return c.Surface
 	case theme.ColorNameForeground:
 		return c.Text
-	case theme.ColorNamePlaceHolder, theme.ColorNameDisabled:
+	case theme.ColorNamePlaceHolder:
+		// The muted colour is for text: counts, subtitles, the key hints.
+		return readable(c.Muted, c.Text, c.Background)
+	case theme.ColorNameDisabled:
 		return c.Muted
 	case theme.ColorNamePrimary:
 		return c.Accent
@@ -92,6 +96,59 @@ func contrast(c color.Color) color.Color {
 	return color.White
 }
 
+// minContrast is the WCAG AA contrast for body text.
+const minContrast = 4.5
+
+// readable is muted, moved toward text just far enough to read on bg: a
+// contrast of minContrast. Many palettes' muted colour is their "comment"
+// colour, chosen to recede in an editor, and some recede too far to read
+// as the counts, subtitles and hints apptray writes in it: Tokyo Night's
+// #565f89 on #1a1b26 is 2.7:1. One that already passes is left exactly as
+// the theme has it. nil (a colour the theme leaves to Fyne) stays nil.
+func readable(muted, text, bg color.Color) color.Color {
+	if muted == nil || text == nil || bg == nil {
+		return muted
+	}
+	from := color.NRGBAModel.Convert(muted).(color.NRGBA)
+	to := color.NRGBAModel.Convert(text).(color.NRGBA)
+	for step := 0; step <= 20; step++ {
+		c := mix(from, to, float64(step)/20)
+		if contrastRatio(c, bg) >= minContrast {
+			return c
+		}
+	}
+	return to
+}
+
+// mix is the colour f of the way from a to b.
+func mix(a, b color.NRGBA, f float64) color.NRGBA {
+	ch := func(x, y uint8) uint8 { return uint8(float64(x) + (float64(y)-float64(x))*f + 0.5) }
+	return color.NRGBA{ch(a.R, b.R), ch(a.G, b.G), ch(a.B, b.B), ch(a.A, b.A)}
+}
+
+// contrastRatio is the WCAG contrast between two colours, from 1 (the same)
+// to 21 (black on white).
+func contrastRatio(a, b color.Color) float64 {
+	la, lb := luminance(a), luminance(b)
+	if la < lb {
+		la, lb = lb, la
+	}
+	return (la + 0.05) / (lb + 0.05)
+}
+
+// luminance is c's relative luminance, as WCAG defines it.
+func luminance(c color.Color) float64 {
+	n := color.NRGBAModel.Convert(c).(color.NRGBA)
+	lin := func(v uint8) float64 {
+		s := float64(v) / 255
+		if s <= 0.03928 {
+			return s / 12.92
+		}
+		return math.Pow((s+0.055)/1.055, 2.4)
+	}
+	return 0.2126*lin(n.R) + 0.7152*lin(n.G) + 0.0722*lin(n.B)
+}
+
 // fade scales c's opacity by alpha/255: 0x80 is half as opaque as c was.
 func fade(c color.Color, alpha uint8) color.Color {
 	n := color.NRGBAModel.Convert(c).(color.NRGBA)
@@ -102,6 +159,15 @@ func fade(c color.Color, alpha uint8) color.Color {
 // dimStyle is how secondary text, such as the "(11)" after the breadcrumb, is
 // written: in the placeholder colour, so the text next to it reads first.
 var dimStyle = widget.RichTextStyle{Inline: true, ColorName: theme.ColorNamePlaceHolder}
+
+// codeStyle is dimStyle in monospace: a command in the key hints.
+var codeStyle = widget.RichTextStyle{Inline: true, ColorName: theme.ColorNamePlaceHolder,
+	TextStyle: fyne.TextStyle{Monospace: true}}
+
+// headerStyle is a section's name on the System tab: small, bold and dim,
+// a label for the rows under it rather than a row of its own.
+var headerStyle = widget.RichTextStyle{Inline: true, ColorName: theme.ColorNamePlaceHolder,
+	SizeName: theme.SizeNameCaptionText, TextStyle: fyne.TextStyle{Bold: true}}
 
 // tabButton is one cell of the tab strip: the name, and under the active one
 // a short bar in the accent colour. Deliberately quiet: the strip is for

@@ -61,7 +61,7 @@ func TestRequestedWindowsModeTabMovesDown(t *testing.T) {
 		t.Fatal("Windows tab is empty")
 	}
 	// Still on Windows: Tab didn't switch tabs, so the placeholder is unchanged.
-	if v.input.PlaceHolder != placeholder(launcher.TabWindows, "") {
+	if v.input.PlaceHolder != placeholder(launcher.TabWindows, "", false) {
 		t.Errorf("after Tab: placeholder %q, want the Windows one", v.input.PlaceHolder)
 	}
 }

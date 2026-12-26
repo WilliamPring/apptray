@@ -30,7 +30,7 @@ var started = time.Now()
 
 func main() {
 	versionFlag := flag.Bool("version", false, "print version and exit")
-	mode := flag.String("mode", "search", "start in: search, windows, browse, power, or run (Search with > typed)")
+	mode := flag.String("mode", "search", "start in: search, windows, browse, system, power (System, on Lock screen), or run (Search with > typed)")
 	themeName := flag.String("theme", "", "try a built-in theme, ignoring [theme] in the config: "+strings.Join(config.ThemeNames(), ", "))
 	flag.Parse()
 
@@ -43,9 +43,8 @@ func main() {
 	clock := newTimings(os.Getenv("APPTRAY_TIMINGS") != "")
 
 	// A typo'd -mode silently opening Search is worse than an error.
-	tab, query, ok := launcher.ParseMode(*mode)
-	if !ok {
-		log.Fatalf("unknown -mode %q: want search, windows, browse, power or run", *mode)
+	if _, _, ok := launcher.ParseMode(*mode); !ok {
+		log.Fatalf("unknown -mode %q: want search, windows, browse, system, power or run", *mode)
 	}
 
 	// One apptray at a time: if one is open, it gets this -mode and switches
@@ -113,8 +112,8 @@ func main() {
 	}
 
 	model := launcher.Model{Entries: d.entries, Config: cfg, Store: d.store, Programs: programs,
-		Windows: d.windows, Power: d.power, Clipboard: d.clip}
-	res := gui.Run(model, tab, query, requests)
+		Windows: d.windows, Power: d.power, Actions: cfg.Actions, Clipboard: d.clip}
+	res := gui.Run(model, *mode, requests)
 
 	if d.fullscreen && res.RestoreFullscreen(d.game) {
 		// Fails harmlessly if you closed the game from apptray.
