@@ -20,8 +20,8 @@ name = nord
 Work = slack; zoom; code
 
 [actions]
-Night light = nightlight toggle
-Night light.status = nightlight status
+Do not disturb = dunstctl set-paused toggle
+Do not disturb.status = dunstctl is-paused | grep -q true
 
 [power]
 lock = i3lock -c 000000
@@ -145,25 +145,35 @@ discord`, Discord appears under both Gaming and Internet.
 ## Actions
 
 Commands of your own, with names. They're listed under Quick settings on the
-[System tab](usage.md#system-quick-settings-and-power) and found in Search by name:
+[System tab](usage.md#system-quick-settings-and-power) and found in Search by name.
+
+Unlike [`[power]`](#power), where the names are a fixed list apptray already knows (`lock`,
+`reboot`...), the names here are yours: whatever you write before the `=` becomes the row's
+title, and the command after it is what the row runs. apptray brings no commands of its own
+for these, so each one has to be a program installed on your machine; the examples say which.
 
 ```ini
 [actions]
 # A toggle: .status says whether it's on (exit 0 = On, anything else = Off).
-Night light = nightlight toggle
-Night light.status = nightlight status
+# Needs gammastep. On keeps the screen at 4000K until you turn it off (gammastep
+# wants a location; 0:0 with the same day and night temperature means all the
+# time). Off stops gammastep, which puts the colours back.
+Night light = pkill -x gammastep || { gammastep -r -l 0:0 -t 4000:4000 >/dev/null 2>&1 & }
+Night light.status = pgrep -x gammastep
 Night light.words = warm; blue light; gammastep
 
+# Needs dunst.
 Do not disturb = dunstctl set-paused toggle
 Do not disturb.status = dunstctl is-paused | grep -q true
 
 # A choice: .active says whether this is the one in use (exit 0 = Active).
+# Needs autorandr, with profiles saved as desk and laptop.
 Monitors: desk = autorandr --load desk
 Monitors: desk.active = autorandr --current | grep -qx desk
 Monitors: laptop = autorandr --load laptop
 Monitors: laptop.active = autorandr --current | grep -qx laptop
 
-# A plain command: no state, started and left to run.
+# A plain command: no state, started and left to run. Needs flameshot.
 Screenshot = flameshot gui
 ```
 
@@ -183,8 +193,10 @@ command:
 
 - apptray waits up to two seconds for its command to finish. If it fails in that time,
   apptray stays open and shows the last line the command printed to stderr, so a toggle
-  script should print its reason there and exit non-zero. A command still running after two
-  seconds is left to run.
+  script should print its reason there and exit non-zero. A program that isn't installed
+  shows up this way as `command not found`. A command still running after two seconds is
+  left to run, but apptray waits those two seconds: end a long-running program with `&`, as
+  Night light does, to close at once.
 - Its `.status` or `.active` command is run each time apptray opens, in the background, and
   again after `Shift+Enter`. Keep it quick: one that takes over a second is stopped, and the
   row shows no state.
@@ -204,8 +216,11 @@ suspend = systemctl suspend-then-hibernate
 hibernate = off
 ```
 
-The actions are `lock`, `suspend`, `hibernate`, `logout`, `reboot` and `shutdown`. The
-aliases `poweroff`, `restart`, `sleep` and `exit` also work. Commands run through `sh`, so
+The actions are `lock`, `suspend`, `hibernate`, `logout`, `reboot` and `shutdown`, and
+these names are fixed: apptray already has each action, with a title and a default command
+that suits your system, so a line here only swaps the command (or hides it). A name it
+doesn't know is skipped with a notice. To add something new, use [`[actions]`](#actions).
+The aliases `poweroff`, `restart`, `sleep` and `exit` also work. Commands run through `sh`, so
 `a && b` is fine. Log out, Reboot and Shut down still ask for a second Enter whatever command
 you give them.
 
