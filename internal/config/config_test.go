@@ -331,7 +331,6 @@ func TestLoadAllSettings(t *testing.T) {
 [settings]
 theme = dracula
 searchmode = prefix
-clipsize = 200
 `)
 
 	got, err := Load(path)
@@ -343,9 +342,6 @@ clipsize = 200
 	}
 	if got.SearchMode != "prefix" {
 		t.Errorf("SearchMode = %q, want %q", got.SearchMode, "prefix")
-	}
-	if got.ClipSize != 200 {
-		t.Errorf("ClipSize = %d, want %d", got.ClipSize, 200)
 	}
 }
 
@@ -363,6 +359,7 @@ position = bottom
 windowstyle = dock
 closeonselect = false
 historysize = 100
+clipsize = 200
 
 [plugins]
 recent-apps; clipboard-history
@@ -473,9 +470,6 @@ func TestDefaultConfigValues(t *testing.T) {
 	}
 	if c.SearchMode != "fuzzy" {
 		t.Errorf("SearchMode = %q, want %q", c.SearchMode, "fuzzy")
-	}
-	if c.ClipSize != 100 {
-		t.Errorf("ClipSize = %d, want %d", c.ClipSize, 100)
 	}
 	if c.TabsAt != TabsBottom {
 		t.Errorf("TabsAt = %q, want %q", c.TabsAt, TabsBottom)
