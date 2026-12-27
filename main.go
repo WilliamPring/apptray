@@ -5,12 +5,10 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
-	"apptray/internal/clipboard"
 	"apptray/internal/config"
 	"apptray/internal/desktop"
 	"apptray/internal/launcher"
@@ -112,7 +110,7 @@ func main() {
 	}
 
 	model := launcher.Model{Entries: d.entries, Config: cfg, Store: d.store, Programs: programs,
-		Windows: d.windows, Power: d.power, Actions: cfg.Actions, Clipboard: d.clip}
+		Windows: d.windows, Power: d.power, Actions: cfg.Actions}
 	res := gui.Run(model, *mode, requests)
 
 	if d.fullscreen && res.RestoreFullscreen(d.game) {
@@ -128,7 +126,6 @@ func main() {
 type loaded struct {
 	store    *store.Store
 	storeErr error
-	clip     *clipboard.ClipboardHistory
 	power    []power.Action
 
 	entries []desktop.Entry
@@ -155,9 +152,6 @@ func startLoading(cfg config.Config) *loading {
 		// nothing yet.
 		st, err := store.Load(store.DefaultPath())
 		d.store, d.storeErr = st, err
-		if home, err := os.UserHomeDir(); err == nil {
-			d.clip = clipboard.NewClipboardHistory(filepath.Join(home, ".config", "apptray", "clipboard_history.json"))
-		}
 		d.power = power.Actions(power.Detect(), cfg.Power)
 	})
 	l.run("apps", func(d *loaded) {

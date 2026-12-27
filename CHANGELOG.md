@@ -45,6 +45,10 @@ Notable changes to apptray. The format follows [Keep a Changelog](https://keepac
 - Settings that were read but never did anything: `layout`, `font`, `fontsize`, `width`,
   `height`, `position`, `windowstyle`, `closeonselect`, `historysize`, and `[plugins]`. A
   config that still has them loads as before. `[commands]` is now read as `[actions]`.
+- `>clipboard`. It listed a clipboard history that nothing ever recorded, so it was always
+  empty; recording one would have kept every password copied from a password manager.
+  `clipsize` goes with it, and `~/.config/apptray/clipboard_history.json`, if you have one,
+  can be deleted.
 
 ### Fixed
 

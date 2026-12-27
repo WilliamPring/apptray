@@ -11,9 +11,7 @@ makedepends=('go')
 optdepends=('i3-wm: window switching and focus'
             'sway: window switching and focus under sway'
             'i3lock: Lock screen under i3'
-            'swaylock: Lock screen under sway'
-            'xclip: clipboard history'
-            'xsel: clipboard history, instead of xclip')
+            'swaylock: Lock screen under sway')
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
 sha256sums=('SKIP')
 
