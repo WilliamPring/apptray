@@ -149,6 +149,10 @@ locks with one `Enter`. `apptray -mode system` opens it on the first row.
 On distros without systemd, `loginctl` from elogind is used instead of `systemctl`. Each row
 shows the command it'll run.
 
+apptray hides itself before running a power action. If the action is refused straight away
+(hibernate not set up, say), it comes back and shows the reason, the way a quick setting
+does.
+
 **Log out, Reboot and Shut down ask first.** They're marked `!`. The first `Enter` tells you
 what the second will do; moving to another row, typing or pressing `Esc` cancels it.
 

@@ -280,3 +280,33 @@ func TestScoreWithoutAllocating(t *testing.T) {
 		t.Errorf("matcher.score allocated %v times, want 0", allocs)
 	}
 }
+
+func TestPrefixSearch(t *testing.T) {
+	names := func(es []desktop.Entry) []string {
+		var out []string
+		for _, e := range es {
+			out = append(out, e.Name)
+		}
+		return out
+	}
+	entries := []desktop.Entry{
+		{Name: "Alpha Viewer", Keywords: []string{"fox"}},
+		{Name: "Firefox"},
+		{Name: "Fire"},
+		{Name: "Foxglove"},
+		{Name: "Wildfire"},
+	}
+	for _, tt := range []struct {
+		query string
+		want  []string
+	}{
+		// Name matches first, however weak; the keyword match last.
+		{"fox", []string{"Foxglove", "Firefox", "Alpha Viewer"}},
+		// Exact, then prefix, then anywhere in the name. Spaces don't count.
+		{"fire ", []string{"Fire", "Firefox", "Wildfire"}},
+	} {
+		if got := names(PrefixSearch(tt.query, entries, nil)); !slices.Equal(got, tt.want) {
+			t.Errorf("PrefixSearch(%q) = %q, want %q", tt.query, got, tt.want)
+		}
+	}
+}
