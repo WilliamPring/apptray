@@ -33,8 +33,28 @@ func openPowerView(t *testing.T) (view, func() bool) {
 		{Key: "lock", Title: "Lock screen", Command: "true"},
 		{Key: "reboot", Title: "Reboot", Command: "true", Confirm: true},
 	}
+	m.Power = append(m.Power, power.Action{Key: "hibernate", Title: "Hibernate",
+		Command: "echo Sleep verb hibernate is not configured >&2; exit 1"})
+	// The command is waited on in place: see background.
+	was := background
+	background = func(f func()) { f() }
+	t.Cleanup(func() { background = was })
 	v := build(w, m, launcher.TabSystem, "")
 	return v, func() bool { return isClosed }
+}
+
+func TestPowerActionFailureIsShown(t *testing.T) {
+	// A refused power action used to close the window as if it had worked.
+	v, closed := openPowerView(t)
+	press(v.input, fyne.KeyDown) // Reboot
+	press(v.input, fyne.KeyDown) // Hibernate
+	press(v.input, fyne.KeyReturn)
+	if closed() {
+		t.Fatal("a failed Hibernate closed the window")
+	}
+	if got := v.crumb.String(); !strings.Contains(got, "Hibernate failed: Sleep verb hibernate is not configured") {
+		t.Errorf("breadcrumb = %q, want the action and the command's own reason", got)
+	}
 }
 
 func TestPowerActionsAskTwiceWhenTheyEndTheSession(t *testing.T) {

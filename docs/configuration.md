@@ -191,12 +191,12 @@ their first line appears.
 A setting (an action with `.status` or `.active`) behaves a little differently from a plain
 command:
 
-- apptray waits up to two seconds for its command to finish. If it fails in that time,
-  apptray stays open and shows the last line the command printed to stderr, so a toggle
-  script should print its reason there and exit non-zero. A program that isn't installed
-  shows up this way as `command not found`. A command still running after two seconds is
-  left to run, but apptray waits those two seconds: end a long-running program with `&`, as
-  Night light does, to close at once.
+- apptray waits up to two seconds for its command to finish, saying "Running Night light…"
+  meanwhile; the window stays responsive. If the command fails in that time, apptray stays
+  open and shows the last line it printed to stderr, so a toggle script should print its
+  reason there and exit non-zero. A program that isn't installed shows up this way as
+  `command not found`. A command still running after two seconds is left to run and counts
+  as done: end a long-running program with `&`, as Night light does, to close at once.
 - Its `.status` or `.active` command is run each time apptray opens, in the background, and
   again after `Shift+Enter`. Keep it quick: one that takes over a second is stopped, and the
   row shows no state.

@@ -46,6 +46,26 @@ func TestCommand(t *testing.T) {
 			"vlc   --fullscreen",
 			[]string{"vlc", "--fullscreen"},
 		},
+		{
+			"single quotes group an argument, literally",
+			`sh -c 'cd ~/game && ./run.sh "$1"'`,
+			[]string{"sh", "-c", `cd ~/game && ./run.sh "$1"`},
+		},
+		{
+			"Wine's four backslashes are one: the string escape, then the quoting",
+			`env WINEPREFIX="/home/u/.wine" wine C:\\\\windows\\\\start.exe /Unix x.lnk`,
+			[]string{"env", "WINEPREFIX=/home/u/.wine", "wine", `C:\windows\start.exe`, "/Unix", "x.lnk"},
+		},
+		{
+			"\\s is a space, and a backslash outside quotes keeps one",
+			`/opt/My\sGame/run /opt/My\ Game/data`,
+			[]string{"/opt/My", "Game/run", "/opt/My Game/data"},
+		},
+		{
+			"inside double quotes, \\$ is a dollar sign",
+			`sh -c "echo \\$HOME"`,
+			[]string{"sh", "-c", "echo $HOME"},
+		},
 	}
 
 	for _, tt := range tests {
@@ -69,6 +89,7 @@ func TestCommandErrors(t *testing.T) {
 		{"empty", ""},
 		{"nothing but a field code", "%U"},
 		{"unterminated quote", `foo "bar`},
+		{"unterminated single quote", `foo 'bar`},
 	}
 
 	for _, tt := range tests {
