@@ -65,19 +65,26 @@ func DefaultDirs() []string {
 // Scan parses every .desktop file in dirs and returns the entries sorted by name.
 // When the same ID appears in several dirs, the first one wins.
 //
+// A folder that does not exist is skipped quietly. One that exists but cannot
+// be read (no permission, a file where a folder should be) is skipped too,
+// and named in the error, which is a warning: the entries from every other
+// folder are still returned. One bad entry in $XDG_DATA_DIRS must never leave
+// you without a launcher.
+//
 // The files are read in parallel: a few hundred of them, read at every
 // start, before the window can show anything. Which copy of an ID wins is
 // still decided in dir order, afterwards, exactly as a one-by-one scan would.
 func Scan(dirs []string) ([]Entry, error) {
 	var paths []string
+	var skipped []error
 	for _, dir := range dirs {
 		files, err := os.ReadDir(dir)
 		if err != nil {
 			// A folder that doesn't exist (e.g. no ~/.local/share/applications) is fine.
-			if errors.Is(err, fs.ErrNotExist) {
-				continue
+			if !errors.Is(err, fs.ErrNotExist) {
+				skipped = append(skipped, err) // "open /x: permission denied"
 			}
-			return nil, err // anything else (permissions...) is a real problem
+			continue
 		}
 		for _, file := range files {
 			if file.IsDir() || !strings.HasSuffix(file.Name(), ".desktop") {
@@ -125,5 +132,5 @@ func Scan(dirs []string) ([]Entry, error) {
 
 	// Stable, so two apps with the same name keep dir order between runs.
 	slices.SortStableFunc(entries, func(a, b Entry) int { return strings.Compare(a.NameLower, b.NameLower) })
-	return entries, nil
+	return entries, errors.Join(skipped...)
 }

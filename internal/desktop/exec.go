@@ -110,24 +110,46 @@ func (e Entry) Launch() error {
 	return spawn.Start(e.ID, argv)
 }
 
-// OwnsWindow reports whether a window with this class (X11 WM_CLASS, or a
-// Wayland app_id) belongs to the app: is one of its open windows.
+// Match is how surely a window class names an app, from NoMatch up to
+// ByWMClass. Several apps can match one class, and the surer match wins:
+// the Steam client's window (class "steam") is matched by Steam's own ID,
+// and must not go to a game whose shortcut merely runs "steam".
+type Match int
+
+const (
+	NoMatch   Match = iota
+	ByProgram       // the program its Exec runs: "code"
+	ByName          // its name: "Steam"
+	ByIDTail        // the last part of a reverse-DNS ID: "firefox" in org.mozilla.firefox
+	ByID            // its ID: "brave-browser" for Brave-browser
+	ByWMClass       // its StartupWMClass: the app says so outright
+)
+
+// WindowMatch reports how surely a window with this class (X11 WM_CLASS,
+// or a Wayland app_id) is one of the app's windows. Case never matters.
 //
-// StartupWMClass says so outright, when the app sets it. Otherwise the class
-// is usually the app's ID ("brave-browser" for Brave-browser), the last part
-// of a reverse-DNS ID ("firefox" in org.mozilla.firefox), the program it runs
-// ("code"), or its name ("Steam"). Case never matters.
-func (e Entry) OwnsWindow(class string) bool {
+// StartupWMClass says so outright, when the app sets it, and then decides
+// alone. Otherwise the class is usually the app's ID, the last part of a
+// reverse-DNS ID, its name, or the program it runs, surest first.
+func (e Entry) WindowMatch(class string) Match {
 	if class == "" {
-		return false
+		return NoMatch
 	}
 	if e.StartupWMClass != "" {
-		return strings.EqualFold(class, e.StartupWMClass)
-	}
-	for _, c := range [...]string{e.ID, e.ID[strings.LastIndex(e.ID, ".")+1:], e.Name, e.ProgramName()} {
-		if c != "" && strings.EqualFold(class, c) {
-			return true
+		if strings.EqualFold(class, e.StartupWMClass) {
+			return ByWMClass
 		}
+		return NoMatch
 	}
-	return false
+	switch {
+	case strings.EqualFold(class, e.ID):
+		return ByID
+	case strings.EqualFold(class, e.ID[strings.LastIndex(e.ID, ".")+1:]):
+		return ByIDTail
+	case e.Name != "" && strings.EqualFold(class, e.Name):
+		return ByName
+	case e.ProgramName() != "" && strings.EqualFold(class, e.ProgramName()):
+		return ByProgram
+	}
+	return NoMatch
 }

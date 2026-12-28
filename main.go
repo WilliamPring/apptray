@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"apptray/internal/config"
 	"apptray/internal/desktop"
@@ -91,12 +93,21 @@ func main() {
 	d := data.wait()
 	clock.mark("apps and windows")
 	clock.note(d.took)
-	if d.storeErr != nil {
-		// A corrupt state file is fatal rather than silently overwritten.
-		log.Fatalf("reading saved pins and tags: %v", d.storeErr)
-	}
+
+	// A damaged state file or an unreadable folder of apps is worked around,
+	// never fatal: started from an i3 key, apptray has nowhere to print why it
+	// did not open, so the key would just seem broken. The window says what
+	// happened instead, and stderr gets it too, for a terminal.
+	var warnings []string
 	if d.scanErr != nil {
-		log.Fatal(d.scanErr)
+		// One line per folder; the window has one line for all of them.
+		d.scanErr = fmt.Errorf("skipped apps in folders it could not read: %s", strings.ReplaceAll(d.scanErr.Error(), "\n", "; "))
+	}
+	for _, err := range []error{d.storeErr, d.scanErr} {
+		if err != nil {
+			log.Printf("apptray: %v", err)
+			warnings = append(warnings, sentence(err.Error()))
+		}
 	}
 
 	// The programs on $PATH, for ">" commands: what dmenu_run offers. Thousands
@@ -110,30 +121,51 @@ func main() {
 	}
 
 	model := launcher.Model{Entries: d.entries, Config: cfg, Store: d.store, Programs: programs,
-		Windows: d.windows, Power: d.power, Actions: cfg.Actions}
-	res := gui.Run(model, *mode, requests)
+		Windows: d.windows, Power: d.power, Actions: cfg.Actions, Warnings: warnings}
 
-	if d.fullscreen && res.RestoreFullscreen(d.game) {
-		// Fails harmlessly if you closed the game from apptray.
-		if err := wm.SetFullscreen(d.game.ID, d.game.Fullscreen); err != nil {
+	// i3 draws nothing over a fullscreen window but its own dialogs, so
+	// opened from a fullscreen game, apptray would be hidden behind it. Take
+	// the game out of fullscreen while apptray is open, and put it back
+	// afterwards unless that would cover what you chose (see
+	// Result.RestoreFullscreen). Done here, with nothing left that can fail
+	// before the window shows, and undone in a defer, so the game gets its
+	// fullscreen back even if the window panics.
+	var res ui.Result
+	if game, ok := wm.FocusedFullscreen(d.windows); ok {
+		if err := wm.SetFullscreen(game.ID, wm.NotFullscreen); err != nil {
 			log.Printf("apptray: %v", err)
+		} else {
+			defer func() {
+				if res.RestoreFullscreen(game) {
+					// Fails harmlessly if you closed the game from apptray.
+					if err := wm.SetFullscreen(game.ID, game.Fullscreen); err != nil {
+						log.Printf("apptray: %v", err)
+					}
+				}
+			}()
 		}
 	}
+	res = gui.Run(model, *mode, requests)
+}
+
+// sentence starts s with a capital letter: errors are written in lower
+// case, to be wrapped; the window shows one on its own.
+func sentence(s string) string {
+	r, n := utf8.DecodeRuneInString(s)
+	return string(unicode.ToUpper(r)) + s[n:]
 }
 
 // loaded is everything read from disk and from the window manager before
 // the window can show.
 type loaded struct {
 	store    *store.Store
-	storeErr error
+	storeErr error // a warning: store is usable anyway (see store.Open)
 	power    []power.Action
 
 	entries []desktop.Entry
-	scanErr error
+	scanErr error // a warning: folders that could not be read (see desktop.Scan)
 
-	windows    []wm.Window
-	game       wm.Window // the fullscreen window apptray took out of fullscreen
-	fullscreen bool      // whether it did
+	windows []wm.Window
 
 	took map[string]time.Duration // how long each part took, for APPTRAY_TIMINGS
 }
@@ -150,8 +182,7 @@ func startLoading(cfg config.Config) *loading {
 	l.run("state", func(d *loaded) {
 		// Pins and tags made on screen. Like the config, a missing file means
 		// nothing yet.
-		st, err := store.Load(store.DefaultPath())
-		d.store, d.storeErr = st, err
+		d.store, d.storeErr = store.Open(store.DefaultPath(), time.Now())
 		d.power = power.Actions(power.Detect(), cfg.Power)
 	})
 	l.run("apps", func(d *loaded) {
@@ -167,20 +198,6 @@ func startLoading(cfg config.Config) *loading {
 			log.Printf("apptray: no window switching: %v", err)
 		}
 		d.windows = windows
-
-		// i3 draws nothing over a fullscreen window but its own dialogs, so
-		// opened from a fullscreen game, apptray would be hidden behind it.
-		// Take the game out of fullscreen while apptray is open, and put it
-		// back afterwards unless that would cover what you chose (see
-		// Result.RestoreFullscreen).
-		game, fullscreen := wm.FocusedFullscreen(windows)
-		if fullscreen {
-			if err := wm.SetFullscreen(game.ID, wm.NotFullscreen); err != nil {
-				log.Printf("apptray: %v", err)
-				fullscreen = false
-			}
-		}
-		d.game, d.fullscreen = game, fullscreen
 	})
 	return l
 }

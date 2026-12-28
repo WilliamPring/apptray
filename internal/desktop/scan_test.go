@@ -1,7 +1,10 @@
 package desktop
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -18,6 +21,39 @@ func TestScan(t *testing.T) {
 	}
 	if got[0].Name != "Sample App" {
 		t.Errorf("got name %q, want %q", got[0].Name, "Sample App")
+	}
+}
+
+func TestScanSkipsFoldersItCannotRead(t *testing.T) {
+	// A folder that exists but cannot be read used to fail the whole scan,
+	// and apptray with it. Now it is skipped, named in the error, and the
+	// apps from every other folder still come back.
+	dir := t.TempDir()
+	notDir := filepath.Join(dir, "a-file")
+	if err := os.WriteFile(notDir, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dirs := []string{notDir, "testdata"}
+	if os.Geteuid() != 0 { // root reads anything, so only a user can be locked out
+		locked := filepath.Join(dir, "locked")
+		if err := os.Mkdir(locked, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Chmod(locked, 0o755) })
+		dirs = append(dirs, locked)
+	}
+
+	got, err := Scan(dirs)
+	if len(got) != 1 || got[0].Name != "Sample App" {
+		t.Errorf("got %+v, want Sample App from testdata", got)
+	}
+	if err == nil {
+		t.Fatal("want an error naming the folders that were skipped")
+	}
+	for _, d := range dirs {
+		if d != "testdata" && !strings.Contains(err.Error(), d) {
+			t.Errorf("error %q does not name %s", err, d)
+		}
 	}
 }
 

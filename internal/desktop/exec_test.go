@@ -81,23 +81,28 @@ func TestCommandErrors(t *testing.T) {
 	}
 }
 
-func TestOwnsWindow(t *testing.T) {
+func TestWindowMatch(t *testing.T) {
 	tests := []struct {
 		e     Entry
 		class string
-		want  bool
+		want  Match
 	}{
-		{Entry{ID: "brave-browser", Name: "Brave", Exec: "/usr/bin/brave %U"}, "Brave-browser", true}, // by ID
-		{Entry{ID: "org.mozilla.firefox", Name: "Firefox", Exec: "firefox"}, "firefox", true},         // reverse-DNS tail
-		{Entry{ID: "code-oss", Name: "Code - OSS", Exec: "/usr/bin/code %F"}, "Code", true},           // by program
-		{Entry{ID: "steam", Name: "Steam", Exec: "steam %U"}, "steam_app_570", false},                 // a game is not Steam
-		{Entry{ID: "x", Name: "X", Exec: "x", StartupWMClass: "Xapp"}, "xapp", true},                  // StartupWMClass decides...
-		{Entry{ID: "x", Name: "X", Exec: "x", StartupWMClass: "Xapp"}, "x", false},                    // ...alone
-		{Entry{ID: "firefox", Name: "Firefox", Exec: "firefox"}, "", false},
+		{Entry{ID: "brave-browser", Name: "Brave", Exec: "/usr/bin/brave %U"}, "Brave-browser", ByID},
+		{Entry{ID: "org.mozilla.firefox", Name: "Firefox", Exec: "firefox"}, "firefox", ByIDTail},
+		{Entry{ID: "valve-steam", Name: "Steam", Exec: "/usr/bin/steam-runtime %U"}, "steam", ByName},
+		{Entry{ID: "code-oss", Name: "Code - OSS", Exec: "/usr/bin/code %F"}, "Code", ByProgram},
+		{Entry{ID: "steam", Name: "Steam", Exec: "steam %U"}, "steam_app_570", NoMatch},   // a game is not Steam
+		{Entry{ID: "x", Name: "X", Exec: "x", StartupWMClass: "Xapp"}, "xapp", ByWMClass}, // StartupWMClass decides...
+		{Entry{ID: "x", Name: "X", Exec: "x", StartupWMClass: "Xapp"}, "x", NoMatch},      // ...alone
+		{Entry{ID: "firefox", Name: "Firefox", Exec: "firefox"}, "", NoMatch},
 	}
 	for _, tt := range tests {
-		if got := tt.e.OwnsWindow(tt.class); got != tt.want {
-			t.Errorf("%s.OwnsWindow(%q) = %v, want %v", tt.e.ID, tt.class, got, tt.want)
+		if got := tt.e.WindowMatch(tt.class); got != tt.want {
+			t.Errorf("%s.WindowMatch(%q) = %d, want %d", tt.e.ID, tt.class, got, tt.want)
 		}
+	}
+	// The order is what decides between apps that both match.
+	if !(ByWMClass > ByID && ByID > ByIDTail && ByIDTail > ByName && ByName > ByProgram && ByProgram > NoMatch) {
+		t.Error("matches must rank WMClass > ID > ID tail > name > program > none")
 	}
 }

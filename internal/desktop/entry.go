@@ -30,7 +30,7 @@ type Entry struct {
 	// app's authors chose. This is how rofi finds qpwgraph when you type "patch".
 	Keywords []string
 	// StartupWMClass is the window class the app's windows carry, when the
-	// authors say so: how a window is told apart as this app's (see OwnsWindow).
+	// authors say so: how a window is told apart as this app's (see WindowMatch).
 	StartupWMClass string
 	// StartupNotify is "StartupNotify=true": the app tells the window
 	// manager when its window appears. Launch uses that to have i3 open it
