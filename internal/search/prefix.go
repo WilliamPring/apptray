@@ -7,11 +7,11 @@ import (
 	"apptray/internal/desktop"
 )
 
-// PrefixSearch is FilterBoosted for searchmode = prefix: among the names
+// PrefixSearch is FuzzySearch for searchmode = prefix: among the names
 // that match, an exact name comes first, then names that start with what
 // you typed, then the rest, each by score (boost included). Apps found only
 // by what they do (see Describes) come after every name match, as in
-// FilterBoosted: "fox" must never put an app whose keyword is "fox" above
+// FuzzySearch: "fox" must never put an app whose keyword is "fox" above
 // Firefox.
 func PrefixSearch(query string, entries []desktop.Entry, boost func(desktop.Entry) int) []desktop.Entry {
 	q := strings.ToLower(strings.TrimSpace(query))
