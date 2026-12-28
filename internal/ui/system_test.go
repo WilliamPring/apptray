@@ -208,3 +208,24 @@ func TestReadableLeavesAPassingColourAlone(t *testing.T) {
 
 // colour is the grey whose channels are all v.
 func colour(v uint8) color.Color { return color.NRGBA{v, v, v, 0xff} }
+
+func TestSettingRunsWithoutFreezingTheWindow(t *testing.T) {
+	// A setting's command is waited on for up to two seconds. That wait is
+	// off the UI's goroutine: the window says what it is doing meanwhile, and
+	// a second Enter does not start another.
+	v, closed, _ := openSystem(t)
+	var pending []func()
+	background = func(f func()) { pending = append(pending, f) } // hold it: still running
+	press(v.input, fyne.KeyReturn)                               // Night light
+	if got := v.crumb.String(); !strings.Contains(got, "Running Night light…") {
+		t.Errorf("while it runs, breadcrumb = %q, want Running Night light…", got)
+	}
+	press(v.input, fyne.KeyReturn)
+	if len(pending) != 1 {
+		t.Fatalf("%d commands started, want 1: Enter again while one runs does nothing", len(pending))
+	}
+	pending[0]() // it finishes
+	if !closed() {
+		t.Error("the window should close once the setting has run")
+	}
+}

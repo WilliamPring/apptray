@@ -499,6 +499,7 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 	var tagging *launcher.Item // the app being tagged; nil when not tagging
 	confirm := -1              // a careful window's row, after one Shift+Delete
 	confirmRun := -1           // a row that asks twice (Reboot), after one Enter
+	running := false           // a setting or power action is being waited on
 	status := ""               // a one-off message: "Pinned Firefox", an error
 	result := &Result{}        // how the launcher was left, for Run to return
 	// What went wrong while starting up, shown once the window is built (see
@@ -815,8 +816,8 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 	// open, to see it change or to change another.
 	activate = func(inTerminal bool) {
 		item, ok := current()
-		if !ok {
-			return
+		if !ok || running {
+			return // nothing to act on, or one thing at a time
 		}
 		if tagging != nil {
 			// Tag rows carry their own Run, which toggles the tag. A row
@@ -852,45 +853,69 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 				run = item.Terminal
 			}
 			stay := inTerminal && item.Check != nil
-			// A command of your own that is not a setting is often a
-			// screenshot tool, which would capture apptray: out of sight
-			// first. Not a setting: it is waited on, and the window may
-			// have to say why it failed.
+			// Out of sight first: a command of your own that is not a
+			// setting is often a screenshot tool, which would capture
+			// apptray, and a power action may lock the screen with apptray
+			// still on it. If it fails, the window comes back to say why.
 			plain := item.Kind == launcher.KindAction && item.Check == nil
-			if plain {
+			hide := plain || item.Kind == launcher.KindPower
+			// A setting and a power action are waited on, up to two seconds,
+			// to catch one that fails at once. The wait is off the UI's
+			// goroutine, so the window keeps drawing and says what it is
+			// doing, rather than freezing.
+			slow := item.Check != nil || item.Kind == launcher.KindPower
+			finish := func(err error) {
+				if err != nil {
+					// Stay open and say why. Started from an i3 binding, stderr
+					// goes nowhere anyone will look, so the window says it too.
+					log.Printf("apptray: %v", err)
+					if hide {
+						w.Show()
+					}
+					status = "Could not start: " + err.Error()
+					if item.Kind == launcher.KindAction || item.Kind == launcher.KindPower {
+						status = sentence(err.Error()) // it names what failed: "Night light failed: ..."
+					}
+					refreshKeep()
+					return
+				}
+				if stay {
+					status = "Ran " + item.Title // until its state is known again
+					refreshKeep()
+					recheck(item)
+					return
+				}
+				switch item.Kind {
+				case launcher.KindWindow:
+					result.Window, result.Workspace = item.Window, item.Workspace
+				case launcher.KindPower, launcher.KindAction:
+					// Nothing opens here: a fullscreen game goes back to
+					// fullscreen, for when you unlock or wake up, or once the
+					// night light is on.
+				default:
+					result.Here = true // an app or a command: it opens where you are
+				}
+				w.Close() // the launcher's job is done; get out of the way
+			}
+			if hide {
 				w.Hide()
 			}
-			if err := run(); err != nil {
-				// Stay open and say why. Started from an i3 binding, stderr
-				// goes nowhere anyone will look, so the window says it too.
-				log.Printf("apptray: %v", err)
-				if plain {
-					w.Show()
-				}
-				status = "Could not start: " + err.Error()
-				if item.Kind == launcher.KindAction {
-					status = sentence(err.Error()) // it names what failed: "Night light failed: ..."
-				}
-				refreshKeep()
+			if !slow {
+				finish(run())
 				return
 			}
-			if stay {
-				status = "Ran " + item.Title // until its state is known again
-				refreshKeep()
-				recheck(item)
-				return
+			running = true
+			if !hide {
+				status = "Running " + item.Title + "…"
+				showStatus()
 			}
-			switch item.Kind {
-			case launcher.KindWindow:
-				result.Window, result.Workspace = item.Window, item.Workspace
-			case launcher.KindPower, launcher.KindAction:
-				// Nothing opens here: a fullscreen game goes back to
-				// fullscreen, for when you unlock or wake up, or once the
-				// night light is on.
-			default:
-				result.Here = true // an app or a command: it opens where you are
-			}
-			w.Close() // the launcher's job is done; get out of the way
+			background(func() {
+				err := run()
+				fyne.Do(func() {
+					running = false
+					finish(err)
+				})
+			})
 		}
 	}
 
