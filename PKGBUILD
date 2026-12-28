@@ -29,14 +29,13 @@ build() {
   export CGO_CXXFLAGS="${CXXFLAGS}"
   export CGO_LDFLAGS="${LDFLAGS}"
   export GOFLAGS="-buildmode=pie -trimpath -mod=readonly -modcacherw"
-  go build -o apptray .
+  go build -ldflags "-X main.version=${pkgver}" -o apptray .
 }
 
 check() {
   cd "${pkgname}-${pkgver}"
   export GOPATH="${srcdir}/gopath"
-  go test ./internal/config/... ./internal/desktop/... ./internal/launcher/... ./internal/power/... \
-    ./internal/search/... ./internal/spawn/... ./internal/store/... ./internal/wm/...
+  go test ./...
 }
 
 package() {

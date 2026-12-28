@@ -24,6 +24,13 @@ Notable changes to apptray. The format follows [Keep a Changelog](https://keepac
 
 ### Changed
 
+- Needs Go 1.26 or newer to build. Fyne is updated to 2.8.5 and the `golang.org/x` libraries
+  to current versions, which clears every advisory govulncheck reported against them.
+- `apptray -version` reports the version it was really built from: the git tag, or for a
+  build between tags the commit, marked `+dirty` with uncommitted changes. It said 1.0.0
+  whatever you built.
+- Every push and pull request is checked on GitHub Actions: gofmt, vet, the tests with the
+  race detector, staticcheck and govulncheck.
 - The Power tab is now **System**: Quick settings, then Session (the power actions), with
   headings only when both have rows. `-mode power` still works, and opens it on Lock screen.
 - Secondary text (counts, subtitles, the key hint) is brightened where a theme's `muted`

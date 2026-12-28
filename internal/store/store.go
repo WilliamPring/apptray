@@ -284,8 +284,6 @@ func (s *Store) MostUsedApps(n int, now time.Time) []string {
 	return result
 }
 
-const day = 24 * time.Hour
-
 // save writes the whole file, atomically: into a temporary file next to it,
 // then renamed over it. A rename within one directory either happens or does
 // not, so a crash mid-write leaves the old file intact, never half a file.

@@ -77,7 +77,7 @@ func Command(execLine string) ([]string, error) {
 		argv = append(argv, strings.ReplaceAll(a, "%%", "%"))
 	}
 	if len(argv) == 0 {
-		return nil, errors.New("Exec= has no command to run")
+		return nil, errors.New("no command to run in Exec=")
 	}
 	return argv, nil
 }
