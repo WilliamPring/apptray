@@ -14,7 +14,7 @@ func entryWithLower(e desktop.Entry) desktop.Entry {
 	return e
 }
 
-func TestFilter(t *testing.T) {
+func TestFuzzySearch(t *testing.T) {
 	entries := []desktop.Entry{
 		entryWithLower(desktop.Entry{Name: "Firefox"}),
 		entryWithLower(desktop.Entry{Name: "Brave"}),
@@ -41,9 +41,9 @@ func TestFilter(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := Filter(entries, tt.query)
+			got := FuzzySearch(tt.query, entries, nil)
 			if len(got) != tt.want {
-				t.Errorf("Filter(%q) returned %d entries, want %d", tt.query, len(got), tt.want)
+				t.Errorf("FuzzySearch(%q) returned %d entries, want %d", tt.query, len(got), tt.want)
 			}
 		})
 	}
@@ -58,9 +58,9 @@ func TestFilterRanks(t *testing.T) {
 
 	// Both names contain f-i-r-e in order, so matching alone is not enough:
 	// the one that spells it out has to come first.
-	got := Filter(entries, "fire")
+	got := FuzzySearch("fire", entries, nil)
 	if len(got) == 0 {
-		t.Fatal("Filter found nothing")
+		t.Fatal("FuzzySearch found nothing")
 	}
 	if got[0].Name != "Firefox" {
 		t.Errorf("best match is %q, want %q", got[0].Name, "Firefox")
@@ -130,16 +130,16 @@ func TestFilterFindsAppsByWhatTheyDo(t *testing.T) {
 	}
 	for _, tt := range tests {
 		var got []string
-		for _, e := range Filter(entries, tt.query) {
+		for _, e := range FuzzySearch(tt.query, entries, nil) {
 			got = append(got, e.Name)
 		}
 		if !slices.Equal(got, tt.want) {
-			t.Errorf("Filter(%q) = %v, want %v", tt.query, got, tt.want)
+			t.Errorf("FuzzySearch(%q) = %v, want %v", tt.query, got, tt.want)
 		}
 	}
 }
 
-func TestFilterBoosted(t *testing.T) {
+func TestFuzzySearchBoost(t *testing.T) {
 	entries := []desktop.Entry{
 		entryWithLower(desktop.Entry{ID: "chromium", Name: "Chromium"}),
 		entryWithLower(desktop.Entry{ID: "code", Name: "Code"}),
@@ -158,17 +158,13 @@ func TestFilterBoosted(t *testing.T) {
 	}
 
 	// A tie on the name ("c" starts both): the app you use wins.
-	if got := names(FilterBoosted(entries, "c", boost)); got[0] != "Code" {
+	if got := names(FuzzySearch("c", entries, boost)); got[0] != "Code" {
 		t.Errorf(`"c" ranks %q first, want Code: it is used, Chromium is not`, got)
 	}
 	// Not a tie: "fire" spells out Firefox, and a bonus on a scattered match
 	// in "LibreOffice Writer" must not overturn that.
-	if got := names(FilterBoosted(entries, "fire", boost)); got[0] != "Firefox" {
+	if got := names(FuzzySearch("fire", entries, boost)); got[0] != "Firefox" {
 		t.Errorf(`"fire" ranks %q first, want Firefox`, got)
-	}
-	// nil boost is plain Filter.
-	if got, want := names(FilterBoosted(entries, "c", nil)), names(Filter(entries, "c")); !slices.Equal(got, want) {
-		t.Errorf("nil boost = %q, Filter = %q", got, want)
 	}
 }
 
@@ -207,9 +203,6 @@ func TestFuzzyScoreNeedsEveryLetterInOrder(t *testing.T) {
 		_, positions := FuzzyScore(tt.query, tt.target)
 		if got := positions != nil; got != tt.want {
 			t.Errorf("FuzzyScore(%q, %q) matched = %v, want %v", tt.query, tt.target, got, tt.want)
-		}
-		if got := FuzzyMatch(tt.query, tt.target); got != tt.want {
-			t.Errorf("FuzzyMatch(%q, %q) = %v, want %v", tt.query, tt.target, got, tt.want)
 		}
 	}
 }

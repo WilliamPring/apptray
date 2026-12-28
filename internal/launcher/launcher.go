@@ -645,7 +645,7 @@ func names(query string, phrases ...string) bool {
 	return false
 }
 
-// matches applies the same fuzzy rule search.Filter uses on app names to the
+// matches applies the same fuzzy rule search uses on app names to the
 // places where we filter plain strings, such as group names. One
 // rule everywhere, so typing behaves the same whichever tab you are on.
 func matches(s, query string) bool {
