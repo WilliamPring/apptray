@@ -757,3 +757,38 @@ func TestPreparedModelGivesTheSameRows(t *testing.T) {
 		}
 	}
 }
+
+func TestSteamWindowIsSteamsNotAGames(t *testing.T) {
+	// A Steam game's shortcut runs "steam steam://rungameid/N", so its
+	// program is "steam", which is also the Steam client's window class. A
+	// game whose name sorts before Steam used to claim the client's window.
+	cs2 := entryWithLower(desktop.Entry{ID: "Counter-Strike 2", Name: "Counter-Strike 2", Exec: "steam steam://rungameid/730"})
+	steam := entryWithLower(desktop.Entry{ID: "steam", Name: "Steam", Exec: "/usr/bin/steam %U"})
+	m := Model{Store: store.Memory(), Entries: []desktop.Entry{cs2, steam},
+		Windows: []wm.Window{{ID: 1, Title: "Steam", Class: "steam", Workspace: "2"}}}
+	for _, mm := range []Model{m, m.Prepared()} {
+		if got := mm.Rows(TabWindows, "", "")[0].Title; got != "Steam" {
+			t.Errorf("the Steam client's window is labelled %q, want Steam", got)
+		}
+		if got := titles(mm.Rows(TabSearch, "", "counter")); !reflect.DeepEqual(got, []string{"Counter-Strike 2", "Run: counter"}) {
+			t.Errorf("counter = %q, want the game alone: the Steam window is not the game's", got)
+		}
+	}
+}
+
+func TestSharedProgramNamesNoApp(t *testing.T) {
+	// Two apps run python3: a window of class python3 could be either, so
+	// it is neither, and shows its class.
+	a := entryWithLower(desktop.Entry{ID: "a", Name: "Alpha", Exec: "python3 /opt/a.py"})
+	b := entryWithLower(desktop.Entry{ID: "b", Name: "Beta", Exec: "python3 /opt/b.py"})
+	win := []wm.Window{{ID: 1, Title: "Beta tool", Class: "python3", Workspace: "1"}}
+	m := Model{Store: store.Memory(), Entries: []desktop.Entry{a, b}, Windows: win}
+	if got := m.Rows(TabWindows, "", "")[0].Title; got != "python3" {
+		t.Errorf("window labelled %q, want its class python3", got)
+	}
+	// With only one app running it, the program does name it.
+	m.Entries = []desktop.Entry{a}
+	if got := m.Rows(TabWindows, "", "")[0].Title; got != "Alpha" {
+		t.Errorf("window labelled %q, want Alpha", got)
+	}
+}

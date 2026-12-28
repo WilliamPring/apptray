@@ -4,8 +4,10 @@
 package spawn
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -170,9 +172,10 @@ func LogPath() string {
 	return filepath.Join(dir, "apptray", "launch.log")
 }
 
-// openLog opens the log for appending, creating it if needed. It returns
-// nil rather than an error: failing to log is never a reason not to start
-// the program, whose output then goes to /dev/null.
+// openLog opens the log for appending, creating it if needed, after
+// trimming it if it has grown too big (see trimLog). It returns nil rather
+// than an error: failing to log is never a reason not to start the program,
+// whose output then goes to /dev/null.
 func openLog() *os.File {
 	path := LogPath()
 	if path == "" {
@@ -181,9 +184,53 @@ func openLog() *os.File {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil
 	}
+	trimLog(path)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return nil
 	}
 	return f
+}
+
+// maxLog is how big the log may grow before the next launch trims it. A
+// variable so tests can make it small.
+var maxLog int64 = 1 << 20 // 1 MiB
+
+// trimLog starts the log at path afresh once it is bigger than maxLog,
+// keeping its last maxLog bytes, from the first whole line, in path.1. The
+// log holds the output of every app apptray started, for as long as each
+// runs, and some (Steam, Chromium, Electron apps) never stop talking: left
+// alone it grows without end.
+//
+// It empties the file rather than renaming it. Apps still running write to
+// it through descriptors opened for appending, which carry on at the new end
+// of the same file; a renamed log would keep growing out of sight under
+// them. Whatever they write between the copy and the truncation is lost, a
+// few lines at most.
+func trimLog(path string) {
+	if info, err := os.Stat(path); err != nil || info.Size() <= maxLog {
+		return
+	}
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return
+	}
+	tail := make([]byte, maxLog)
+	n, err := f.ReadAt(tail, info.Size()-maxLog)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return
+	}
+	tail = tail[:n]
+	if i := bytes.IndexByte(tail, '\n'); i >= 0 {
+		tail = tail[i+1:] // start at a whole line
+	}
+	if err := os.WriteFile(path+".1", tail, 0o644); err != nil {
+		return // keep everything rather than lose it
+	}
+	f.Truncate(0)
 }

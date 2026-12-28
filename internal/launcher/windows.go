@@ -82,9 +82,14 @@ func (m Model) windowItem(w wm.Window) Item {
 	return item
 }
 
-// appFor is the installed app whose windows carry class, if any: the first,
-// in name order, that OwnsWindow says so of. Remembered per class when m is
-// Prepared.
+// appFor is the installed app whose windows carry class, if any: the one
+// that matches it most surely (see desktop.WindowMatch), the first in name
+// order among equals. Remembered per class when m is Prepared.
+//
+// A match on the program alone counts only when no other app runs that
+// program: every Steam game's shortcut runs "steam", as Steam does, and
+// several apps can run python3, so the program says nothing about which of
+// them a window is.
 func (m Model) appFor(class string) (desktop.Entry, bool) {
 	if m.classes != nil {
 		if i, ok := m.classes.app[class]; ok {
@@ -94,14 +99,43 @@ func (m Model) appFor(class string) (desktop.Entry, bool) {
 			return m.Entries[i], true
 		}
 	}
-	i := slices.IndexFunc(m.Entries, func(e desktop.Entry) bool { return e.OwnsWindow(class) })
-	if m.classes != nil {
-		m.classes.app[class] = i
+	runs := m.programRuns()
+	best, at := desktop.NoMatch, -1
+	for i := range m.Entries {
+		e := &m.Entries[i]
+		match := e.WindowMatch(class)
+		if match == desktop.ByProgram && runs[e.ProgramName()] > 1 {
+			continue
+		}
+		if match > best {
+			best, at = match, i
+		}
 	}
-	if i < 0 {
+	if m.classes != nil {
+		m.classes.app[class] = at
+	}
+	if at < 0 {
 		return desktop.Entry{}, false
 	}
-	return m.Entries[i], true
+	return m.Entries[at], true
+}
+
+// programRuns counts, for each program, how many of m's apps run it.
+func (m Model) programRuns() map[string]int {
+	if m.classes != nil {
+		return m.classes.runs
+	}
+	return countPrograms(m.Entries)
+}
+
+func countPrograms(entries []desktop.Entry) map[string]int {
+	runs := map[string]int{}
+	for i := range entries {
+		if p := entries[i].ProgramName(); p != "" {
+			runs[p]++
+		}
+	}
+	return runs
 }
 
 // windowsByApp groups the open windows by the app they belong to (its ID),

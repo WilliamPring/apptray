@@ -52,6 +52,18 @@ Notable changes to apptray. The format follows [Keep a Changelog](https://keepac
 
 ### Fixed
 
+- A damaged `state.json` (a crash mid-save, a bad hand edit) or an applications folder it
+  couldn't read stopped apptray from opening at all, silently when started from an i3 key, and
+  a fullscreen game it had already taken out of fullscreen stayed that way. Now apptray opens
+  and says what happened at the top of the window: the damaged file is kept as
+  `state.json.bad-<date>-<time>` and a fresh one takes its place; an unreadable folder is
+  skipped. The state file is flushed to disk before it replaces the old one.
+- The Steam client's window was labelled with the name of a game, when that game's name
+  sorts before "Steam" (its shortcut runs `steam` too), and showed up beside that game in
+  Search. Windows now go to the app that matches them most surely, and a program that
+  several apps run no longer counts.
+- `~/.local/state/apptray/launch.log` grew forever. Past 1 MiB, the next launch now starts
+  it afresh, keeping the most recent part in `launch.log.1`.
 - Fuzzy search matched any query whose last letter started a word in the name, so `xyzf`
   offered Firefox.
 - A `[Desktop Action]` section with `=` in its header could overwrite the app's own name

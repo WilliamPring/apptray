@@ -501,10 +501,13 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 	confirmRun := -1           // a row that asks twice (Reboot), after one Enter
 	status := ""               // a one-off message: "Pinned Firefox", an error
 	result := &Result{}        // how the launcher was left, for Run to return
+	// What went wrong while starting up, shown once the window is built (see
+	// the end of build). The details went to stderr, which nobody sees when
+	// i3 starts apptray, so the window says it too: a startup problem in
+	// full, the config's as a count, since there can be many.
+	notes := slices.Clone(m.Warnings)
 	if n := len(cfg.Warnings); n > 0 {
-		// Load printed the details to stderr, which nobody sees when i3
-		// starts apptray. Say here that there is something to look at.
-		status = fmt.Sprintf("%d problem(s) in apptray.conf: run apptray in a terminal to see", n)
+		notes = append(notes, fmt.Sprintf("%d problem(s) in apptray.conf: run apptray in a terminal to see", n))
 	}
 
 	// Declared ahead of their values because the closures below refer to
@@ -1178,6 +1181,11 @@ func build(w fyne.Window, m launcher.Model, startTab launcher.Tab, startQuery st
 	}
 
 	setQuery(startQuery)
+	// After the query: typing it (">" for -mode run) clears any status.
+	if len(notes) > 0 {
+		status = strings.Join(notes, " · ")
+		showStatus()
+	}
 	return view{input: input, list: list, crumb: breadcrumb, hint: hint, content: content, request: request,
 		focus: focus, setStates: setStates, result: result}
 }

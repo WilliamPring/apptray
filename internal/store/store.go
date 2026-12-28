@@ -73,7 +73,8 @@ func Memory() *Store {
 // Load reads path. Like config.Load, a file that does not exist is not an
 // error: nothing has been pinned or tagged yet. A file that exists but cannot
 // be read or parsed is an error; carrying on would overwrite it at the next
-// save and lose every pin and tag in it.
+// save and lose every pin and tag in it. Open is what apptray starts with: it
+// deals with those errors rather than stopping.
 func Load(path string) (*Store, error) {
 	s := Memory()
 	s.path = path
@@ -88,7 +89,7 @@ func Load(path string) (*Store, error) {
 		return nil, err
 	}
 	if err := json.Unmarshal(b, &s.data); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, fmt.Errorf("%s: %w: %w", path, errDamaged, err)
 	}
 	if s.data.Tags == nil {
 		s.data.Tags = map[string][]string{} // a file with no "tags" key
@@ -97,6 +98,37 @@ func Load(path string) (*Store, error) {
 		s.data.Launches = map[string][]int64{} // a file from before launches were kept
 	}
 	return s, nil
+}
+
+// errDamaged marks a state file that was read but could not be parsed.
+var errDamaged = errors.New("not a state file apptray can read")
+
+// Open is Load for starting apptray, which must open whatever shape the file
+// is in: a launcher that will not start over a bad file is worse than one that
+// forgets your pins. The error it returns is a warning, for the window to
+// show; the store is always usable.
+//
+//   - A file that cannot be parsed (a hand edit gone wrong, a crash halfway
+//     through a save) is moved aside to state.json.bad-<when>, so nothing in
+//     it is lost, and apptray starts afresh in its place.
+//   - A file that cannot be read at all, or moved aside, is left alone, and
+//     the store lives in memory only: this session's pins and launches are
+//     not saved, rather than overwriting a file that may still be good.
+func Open(path string, now time.Time) (*Store, error) {
+	s, err := Load(path)
+	switch {
+	case err == nil:
+		return s, nil
+	case errors.Is(err, errDamaged):
+		bad := path + ".bad-" + now.Format("20060102-150405")
+		if rerr := os.Rename(path, bad); rerr != nil {
+			return Memory(), fmt.Errorf("saved pins and tags are damaged, and could not be moved aside (%v): nothing is saved this time", rerr)
+		}
+		fresh, _ := Load(path) // nothing there now: an empty store that saves to path
+		return fresh, fmt.Errorf("saved pins and tags were damaged: moved to %s, starting afresh", bad)
+	default:
+		return Memory(), fmt.Errorf("could not read saved pins and tags (%v): nothing is saved this time", err)
+	}
 }
 
 // Pinned reports whether id is pinned.
@@ -275,6 +307,12 @@ func (s *Store) save() error {
 	}
 	defer os.Remove(tmp.Name()) // a no-op once the rename has happened
 	if _, err := tmp.Write(append(b, '\n')); err != nil {
+		tmp.Close()
+		return err
+	}
+	// On disk before the rename makes it the state file: otherwise a crash
+	// soon after can leave the new name pointing at an empty file.
+	if err := tmp.Sync(); err != nil {
 		tmp.Close()
 		return err
 	}

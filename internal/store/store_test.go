@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -25,6 +26,60 @@ func TestLoadCorruptFileIsAnError(t *testing.T) {
 	os.WriteFile(path, []byte("{not json"), 0o644)
 	if _, err := Load(path); err == nil {
 		t.Error("expected an error for a corrupt file")
+	}
+}
+
+func TestOpenMovesADamagedFileAside(t *testing.T) {
+	// apptray must start whatever the file holds. A file it cannot parse
+	// (here, the empty file a crash mid-save can leave) is kept under
+	// another name, and a fresh store takes its place and saves as usual.
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 27, 15, 30, 0, 0, time.Local)
+	s, err := Open(path, now)
+	bad := path + ".bad-20261227-153000"
+	if err == nil || !strings.Contains(err.Error(), bad) {
+		t.Errorf("Open error = %v, want a warning naming %s", err, bad)
+	}
+	if _, statErr := os.Stat(bad); statErr != nil {
+		t.Errorf("the damaged file was not kept: %v", statErr)
+	}
+	if _, err := s.TogglePin("firefox"); err != nil {
+		t.Fatalf("the fresh store cannot save: %v", err)
+	}
+	if again, err := Load(path); err != nil || !again.Pinned("firefox") {
+		t.Errorf("after a pin, Load = %v; want the pin saved in a new %s", err, path)
+	}
+}
+
+func TestOpenFallsBackToMemoryWhenUnreadable(t *testing.T) {
+	// A file that cannot be read is left alone, and nothing overwrites it.
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := os.Mkdir(path, 0o755); err != nil { // a folder where the file should be
+		t.Fatal(err)
+	}
+	s, err := Open(path, time.Now())
+	if err == nil {
+		t.Error("want a warning that nothing is saved this time")
+	}
+	if _, err := s.TogglePin("firefox"); err != nil || !s.Pinned("firefox") {
+		t.Errorf("the in-memory store should still work: %v", err)
+	}
+	if info, err := os.Stat(path); err != nil || !info.IsDir() {
+		t.Error("what was at the path was replaced")
+	}
+}
+
+func TestOpenGoodFileHasNoWarning(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	s, _ := Load(path)
+	s.TogglePin("firefox")
+	again, err := Open(path, time.Now())
+	if err != nil || !again.Pinned("firefox") {
+		t.Errorf("Open = %v, pinned %v; want the saved pin and no warning", err, again.Pinned("firefox"))
 	}
 }
 

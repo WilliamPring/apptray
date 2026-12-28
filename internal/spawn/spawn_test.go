@@ -2,6 +2,7 @@ package spawn
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,6 +32,52 @@ func TestStartLogsOutput(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("log missing %q; got:\n%s", want, got)
 		}
+	}
+}
+
+func TestLogIsTrimmedWhenTooBig(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	defer func(orig int64) { maxLog = orig }(maxLog)
+	maxLog = 1000
+
+	path := LogPath()
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	var old strings.Builder
+	for i := range 100 {
+		fmt.Fprintf(&old, "line %03d of an app that talks a lot\n", i)
+	}
+	os.WriteFile(path, []byte(old.String()), 0o644)
+	// An app started earlier, still running, holds the log open for appending.
+	running, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer running.Close()
+
+	if err := Start("next", []string{"true"}); err != nil {
+		t.Fatal(err)
+	}
+	kept, _ := os.ReadFile(path + ".1")
+	if len(kept) == 0 || len(kept) > 1000 || !strings.HasPrefix(string(kept), "line ") || !strings.HasSuffix(string(kept), "line 099 of an app that talks a lot\n") {
+		t.Errorf("launch.log.1 = %d bytes starting %.20q; want the last whole lines, under 1000 bytes", len(kept), kept)
+	}
+	now, _ := os.ReadFile(path)
+	if strings.Contains(string(now), "line 0") || !strings.Contains(string(now), "next:") {
+		t.Errorf("launch.log after trimming = %q; want only the new launch", now)
+	}
+	// The running app keeps writing to the log itself, not to a lost copy.
+	fmt.Fprintln(running, "still talking")
+	if now, _ := os.ReadFile(path); !strings.HasSuffix(string(now), "still talking\n") {
+		t.Errorf("launch.log = %q; the running app's line should land at its end", now)
+	}
+
+	// A small log is left alone.
+	os.Remove(path + ".1")
+	if err := Start("again", []string{"true"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path + ".1"); err == nil {
+		t.Error("a log under the limit was trimmed")
 	}
 }
 

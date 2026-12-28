@@ -176,6 +176,10 @@ type Model struct {
 	// States is what the settings among Actions said when asked, by name.
 	// A setting not in it is not known yet, and its row shows no state.
 	States map[string]action.State
+	// Warnings are problems met while starting up and worked around, such
+	// as a damaged state file: the window shows them, since stderr goes
+	// nowhere anyone looks when i3 starts apptray.
+	Warnings []string
 
 	// classes remembers which app owns each window class; see Prepared.
 	classes *classIndex
@@ -183,14 +187,17 @@ type Model struct {
 
 // classIndex maps a window class to the index in Entries of the app that
 // owns it, or -1 for none. Filled in as classes are asked about.
-type classIndex struct{ app map[string]int }
+type classIndex struct {
+	app  map[string]int
+	runs map[string]int // how many apps run each program; see appFor
+}
 
 // Prepared returns m ready for many Rows calls: which app a window belongs
 // to is worked out once per window class, not at every keystroke for every
 // window and every app. The UI uses it; a plain Model works the same, only
 // slower. Prepare again after changing Entries.
 func (m Model) Prepared() Model {
-	m.classes = &classIndex{app: map[string]int{}}
+	m.classes = &classIndex{app: map[string]int{}, runs: countPrograms(m.Entries)}
 	return m
 }
 

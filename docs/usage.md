@@ -94,7 +94,9 @@ app and pick the group again.
 You can also define groups in the [settings file](configuration.md#groups).
 
 Pins, tags, your last 50 commands and when you last opened each app are saved to
-`~/.local/state/apptray/state.json`.
+`~/.local/state/apptray/state.json`. If that file is ever damaged, apptray still opens: it
+keeps the damaged copy as `state.json.bad-<date>-<time>`, starts a fresh one, and says so at
+the top of the window.
 
 ## System: quick settings and power
 
@@ -205,3 +207,6 @@ purpose.
 ```sh
 tail -n 30 ~/.local/state/apptray/launch.log
 ```
+
+Once the log passes 1 MiB, the next launch starts it afresh and keeps the most recent part
+in `launch.log.1`.
