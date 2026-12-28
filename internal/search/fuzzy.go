@@ -29,12 +29,6 @@ func FuzzyScore(query, target string) (int, []int) {
 	return score, m.positions
 }
 
-// FuzzyMatch reports whether target holds query's letters in order.
-func FuzzyMatch(query, target string) bool {
-	_, ok := Score(target, query)
-	return ok
-}
-
 // matcher holds FuzzyScore's working memory, so a caller scoring many names
 // in a row (FuzzySearch, on every keystroke) allocates it once, not per name.
 type matcher struct {

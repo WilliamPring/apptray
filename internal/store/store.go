@@ -18,7 +18,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 )
 
@@ -236,52 +235,6 @@ func (s *Store) Frecency(id string, now time.Time) float64 {
 
 	// Apply formula: log(launch_count + 1) * exp(-days_since_last / 7)
 	return math.Log(launchCount+1) * math.Exp(-daysSinceLast/7)
-}
-
-// Frecencies computes the frecency score for every id in one pass. This is
-// faster than calling Frecency repeatedly when many apps need scores (e.g.
-// when ranking the entire app list). The result is indexed by id; apps not in
-// ids get score 0.
-func (s *Store) Frecencies(ids []string, now time.Time) map[string]float64 {
-	scores := make(map[string]float64, len(ids))
-	for _, id := range ids {
-		scores[id] = s.Frecency(id, now)
-	}
-	return scores
-}
-
-// MostUsedApps returns the top n app IDs sorted by frecency, most used first.
-// Apps never launched get score 0 and are sorted alphabetically among themselves.
-func (s *Store) MostUsedApps(n int, now time.Time) []string {
-	// Collect all app IDs with their frecency scores
-	type appScore struct {
-		id       string
-		frecency float64
-	}
-	var apps []appScore
-	for id, times := range s.data.Launches {
-		if len(times) > 0 {
-			apps = append(apps, appScore{id, s.Frecency(id, now)})
-		}
-	}
-
-	// Sort by frecency (descending), then alphabetically for ties
-	slices.SortStableFunc(apps, func(a, b appScore) int {
-		if a.frecency != b.frecency {
-			if a.frecency > b.frecency {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(a.id, b.id)
-	})
-
-	// Take top n
-	result := make([]string, 0, n)
-	for i := 0; i < len(apps) && i < n; i++ {
-		result = append(result, apps[i].id)
-	}
-	return result
 }
 
 // save writes the whole file, atomically: into a temporary file next to it,

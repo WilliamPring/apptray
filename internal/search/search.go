@@ -88,68 +88,6 @@ func isBoundary(r rune) bool {
 	return false
 }
 
-// Filter returns the entries matching query, best match first.
-// An empty query returns everything, untouched and in its original order.
-//
-// Matches come in two tiers, and every name match outranks every other kind:
-//
-//  1. the query fuzzily matches the app's Name, ranked by Score
-//  2. otherwise, the query appears in what the app is or does (see
-//     describedBy), so "patch" finds qpwgraph by its "Patchbay" keyword
-//
-// Without the tiers, typing "fire" could put an app whose keywords mention
-// fire above Firefox itself.
-func Filter(entries []desktop.Entry, query string) []desktop.Entry {
-	return FilterBoosted(entries, query, nil)
-}
-
-// FilterBoosted is Filter with a bonus added to each match's score, within
-// its tier: how apptray ranks the apps you use above the ones you don't.
-// Keep the bonus small next to Score's numbers, so it settles near-ties
-// ("c": the Code you open daily over Chromium) without overturning a much
-// better match. A nil boost is Filter.
-func FilterBoosted(entries []desktop.Entry, query string, boost func(desktop.Entry) int) []desktop.Entry {
-	if strings.TrimSpace(query) == "" {
-		return entries
-	}
-
-	type hit struct {
-		entry int // index into entries: an Entry is too big to copy around
-		tier  int // 0: the name matched. 1: a description did.
-		score int
-	}
-
-	queryLower := strings.ToLower(strings.TrimSpace(query))
-	var hits []hit
-	for i := range entries {
-		e := &entries[i]
-		bonus := 0
-		if boost != nil {
-			bonus = boost(*e)
-		}
-		if score, ok := scoreLower(nameLower(e), queryLower); ok {
-			hits = append(hits, hit{i, 0, score + bonus})
-		} else if describesLower(e, queryLower) != "" {
-			hits = append(hits, hit{i, 1, bonus})
-		}
-	}
-
-	// Stable, so equal scores keep the alphabetical order desktop.Scan gave
-	// us. An unstable sort would let the list reshuffle between keystrokes.
-	slices.SortStableFunc(hits, func(a, b hit) int {
-		if a.tier != b.tier {
-			return a.tier - b.tier
-		}
-		return b.score - a.score
-	})
-
-	out := make([]desktop.Entry, len(hits))
-	for i, h := range hits {
-		out[i] = entries[h.entry]
-	}
-	return out
-}
-
 // nameLower is e's lower-cased name: precomputed by desktop.ParseFile, and
 // worked out here for an Entry built by hand.
 func nameLower(e *desktop.Entry) string {
@@ -160,7 +98,7 @@ func nameLower(e *desktop.Entry) string {
 }
 
 // MatchEntry reports whether query finds e, by name or by description: the
-// same rule as Filter, for the places that only need yes or no.
+// same rule as FuzzySearch, for the places that only need yes or no.
 func MatchEntry(e desktop.Entry, query string) bool {
 	return Match(e.Name, query) || describedBy(e, query)
 }
@@ -243,9 +181,23 @@ func lowerASCII(c byte) byte {
 	return c
 }
 
-// FuzzySearch is FilterBoosted with FuzzyScore in place of Score: each name
-// is scored by the best placement of the query's letters, not the first.
-// The tiers, the boost and the stable order are FilterBoosted's.
+// FuzzySearch returns the entries matching query, best match first.
+// An empty query returns everything, untouched and in its original order.
+//
+// Matches come in two tiers, and every name match outranks every other kind:
+//
+//  1. the query fuzzily matches the app's Name, ranked by the best placement of its letters (see FuzzyScore)
+//  2. otherwise, the query appears in what the app is or does (see
+//     describedBy), so "patch" finds qpwgraph by its "Patchbay" keyword
+//
+// Without the tiers, typing "fire" could put an app whose keywords mention
+// fire above Firefox itself.
+//
+// boost adds a bonus to each match's score, within its tier: how apptray
+// ranks the apps you use above the ones you don't.
+// Keep the bonus small next to Score's numbers, so it settles near-ties
+// ("c": the Code you open daily over Chromium) without overturning a much
+// better match. boost may be nil.
 func FuzzySearch(query string, entries []desktop.Entry, boost func(desktop.Entry) int) []desktop.Entry {
 	if strings.TrimSpace(query) == "" {
 		return entries

@@ -229,7 +229,7 @@ func TestPinnedAppsLeadTheUnfilteredList(t *testing.T) {
 		t.Errorf("Pinned flags wrong: %+v", got)
 	}
 
-	// And the scan order underneath must be untouched: search.Filter hands
+	// And the scan order underneath must be untouched: search.FuzzySearch hands
 	// back the caller's own slice for an empty query.
 	if entries[0].ID != "code" {
 		t.Errorf("pinning reordered the caller's entries: %v", entries[0].ID)
