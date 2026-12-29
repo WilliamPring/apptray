@@ -3,7 +3,8 @@
 **A launcher and window switcher for i3 and sway.**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Go 1.22+](https://img.shields.io/badge/go-1.22%2B-00ADD8.svg)](go.mod)
+[![Go 1.26+](https://img.shields.io/badge/go-1.26%2B-00ADD8.svg)](go.mod)
+[![CI](https://github.com/WilliamPring/apptray/actions/workflows/ci.yml/badge.svg)](https://github.com/WilliamPring/apptray/actions/workflows/ci.yml)
 [![i3 | sway](https://img.shields.io/badge/wm-i3%20%7C%20sway-555.svg)](docs/i3.md)
 
 ![apptray: switching to an open window, fuzzy search, finding an app by keyword, running a command, pinning and tagging an app](docs/demo.gif)

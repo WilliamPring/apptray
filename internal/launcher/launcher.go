@@ -151,8 +151,8 @@ func ModeFocus(s string) (k Kind, ok bool) {
 // answer before its row shows no state.
 const CheckTimeout = time.Second
 
-// runWait is how long Enter waits on a setting's command. Long enough to
-// catch one that fails at once, which is how they fail ("command not
+// runWait is how long Enter waits on a setting's or a power action's
+// command, in the background. Long enough to catch one that fails at once, which is how they fail ("command not
 // found", "not running"), and so keep the window open to say so; short
 // enough that a command that keeps running (it started something) is not
 // felt. See spawn.Run.
@@ -233,7 +233,7 @@ func (m Model) Rows(tab Tab, open, query string) []Item {
 		boost := func(e desktop.Entry) int { return usageBonus(s.Frecency(e.ID, now)) }
 		var matched []desktop.Entry
 		if strings.TrimSpace(m.Config.SearchMode) == "prefix" {
-			matched = search.RankResults(query, search.FilterBoosted(entries, query, boost), m.frecencies(now))
+			matched = search.PrefixSearch(query, entries, boost)
 		} else {
 			matched = search.FuzzySearch(query, entries, boost)
 		}
@@ -459,15 +459,6 @@ func (m Model) groupsFor(e desktop.Entry) []string {
 	return groups
 }
 
-// frecencies scores every app's use, for ordering them by it.
-func (m Model) frecencies(now time.Time) map[string]float64 {
-	ids := make([]string, len(m.Entries))
-	for i, e := range m.Entries {
-		ids[i] = e.ID
-	}
-	return m.Store.Frecencies(ids, now)
-}
-
 // usageBonus turns a frecency score into a search bonus. Capped, and small
 // next to search.Score's numbers: a few launches this week are worth about
 // one word-start match, so use settles near-ties and never buries the app
@@ -545,12 +536,21 @@ func matchesAny(query string, names ...string) bool {
 // powerItem renders a power action as a row: its name, and on the right
 // the command it runs, so you can see what Enter will do.
 func powerItem(a power.Action) Item {
-	command := a.Command
+	command, title := a.Command, a.Title
 	item := Item{
 		Title:    a.Title,
 		Subtitle: command,
-		Run:      func() error { return spawn.Start("power", spawn.Shell(command)) },
-		Kind:     KindPower,
+		// Waited on briefly, as a setting is: a refusal ("Sleep verb
+		// hibernate is not configured", polkit saying no) comes at once, and
+		// the window can show it rather than close as if it worked. The UI
+		// hides itself first, so a lock screen never has apptray on it.
+		Run: func() error {
+			if err := spawn.Run("power", spawn.Shell(command), runWait); err != nil {
+				return fmt.Errorf("%s failed: %w", title, err)
+			}
+			return nil
+		},
+		Kind: KindPower,
 	}
 	if a.Confirm {
 		item.Confirm = "Enter again to " + strings.ToLower(a.Title) + ": unsaved work in open apps is lost"
@@ -645,7 +645,7 @@ func names(query string, phrases ...string) bool {
 	return false
 }
 
-// matches applies the same fuzzy rule search.Filter uses on app names to the
+// matches applies the same fuzzy rule search uses on app names to the
 // places where we filter plain strings, such as group names. One
 // rule everywhere, so typing behaves the same whichever tab you are on.
 func matches(s, query string) bool {

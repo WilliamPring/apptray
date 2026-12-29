@@ -25,32 +25,57 @@ var fieldCodes = map[string]bool{
 	"%v": true, "%m": true, // deprecated
 }
 
-// Command splits an Exec= value into argv the way the spec says to: arguments
-// separated by spaces, double quotes around arguments that contain spaces,
-// backslash escapes inside those quotes, and field codes removed.
+// Command splits an Exec= value into argv, field codes removed.
+//
+// It reads the value as the spec does, in two steps, and as forgivingly as
+// GLib, which GNOME and rofi use, so an entry that starts from those starts
+// from apptray too:
+//
+//  1. The escapes every desktop-file string may hold are undone: \s, \n,
+//     \t, \r and \\. That is why Wine writes a backslash in a path as four.
+//  2. The result is split on spaces. Double quotes group an argument and,
+//     inside them, a backslash escapes ", `, $ and \. Single quotes group
+//     one and take everything literally; the spec leaves them out, but
+//     hand-written entries use them ("sh -c 'cd ~/game && ./run.sh'").
+//     Outside quotes, a backslash makes the next character ordinary.
 //
 // It returns an error for an unterminated quote or an Exec= that holds nothing
 // but field codes, because both mean we have no program to run.
 func Command(execLine string) ([]string, error) {
+	line := unescape(execLine)
 	var (
 		args     []string
 		cur      strings.Builder
-		inQuote  bool
+		quote    byte // '"' or '\'' while inside quotes, else 0
 		hasToken bool // distinguishes `foo ""` (two args) from `foo ` (one)
 	)
 
-	for i := 0; i < len(execLine); i++ {
-		c := execLine[i]
+	for i := 0; i < len(line); i++ {
+		c := line[i]
 		switch {
-		case inQuote && c == '\\' && i+1 < len(execLine):
-			// Inside quotes the spec escapes ", `, $ and \ with a backslash.
+		case quote == '\'':
+			if c == '\'' {
+				quote = 0
+			} else {
+				cur.WriteByte(c)
+			}
+		case quote == '"':
+			switch {
+			case c == '"':
+				quote = 0
+			case c == '\\' && i+1 < len(line) && strings.IndexByte("\"`$\\", line[i+1]) >= 0:
+				i++
+				cur.WriteByte(line[i])
+			default:
+				cur.WriteByte(c)
+			}
+		case c == '"' || c == '\'':
+			quote, hasToken = c, true
+		case c == '\\' && i+1 < len(line):
 			i++
-			cur.WriteByte(execLine[i])
+			cur.WriteByte(line[i])
 			hasToken = true
-		case c == '"':
-			inQuote = !inQuote
-			hasToken = true
-		case !inQuote && (c == ' ' || c == '\t'):
+		case c == ' ' || c == '\t':
 			if hasToken {
 				args = append(args, cur.String())
 				cur.Reset()
@@ -61,7 +86,7 @@ func Command(execLine string) ([]string, error) {
 			hasToken = true
 		}
 	}
-	if inQuote {
+	if quote != 0 {
 		return nil, fmt.Errorf("unterminated quote in Exec=%q", execLine)
 	}
 	if hasToken {
@@ -77,9 +102,41 @@ func Command(execLine string) ([]string, error) {
 		argv = append(argv, strings.ReplaceAll(a, "%%", "%"))
 	}
 	if len(argv) == 0 {
-		return nil, errors.New("Exec= has no command to run")
+		return nil, errors.New("no command to run in Exec=")
 	}
 	return argv, nil
+}
+
+// unescape undoes the escapes the desktop entry spec allows in any string
+// value: \s, \n, \t, \r and \\. Any other backslash is left for Command's
+// quoting rules, which give \" and \$ their meaning.
+func unescape(s string) string {
+	if !strings.Contains(s, "\\") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] != '\\' || i+1 == len(s) {
+			b.WriteByte(s[i])
+			continue
+		}
+		switch s[i+1] {
+		case 's':
+			b.WriteByte(' ')
+		case 'n':
+			b.WriteByte('\n')
+		case 't':
+			b.WriteByte('\t')
+		case 'r':
+			b.WriteByte('\r')
+		case '\\':
+			b.WriteByte('\\')
+		default:
+			b.WriteString(s[i : i+2])
+		}
+		i++
+	}
+	return b.String()
 }
 
 // Launch starts the app and returns as soon as it has been handed to the OS.

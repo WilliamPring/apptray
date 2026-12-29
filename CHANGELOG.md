@@ -24,6 +24,13 @@ Notable changes to apptray. The format follows [Keep a Changelog](https://keepac
 
 ### Changed
 
+- Needs Go 1.26 or newer to build. Fyne is updated to 2.8.5 and the `golang.org/x` libraries
+  to current versions, which clears every advisory govulncheck reported against them.
+- `apptray -version` reports the version it was really built from: the git tag, or for a
+  build between tags the commit, marked `+dirty` with uncommitted changes. It said 1.0.0
+  whatever you built.
+- Every push and pull request is checked on GitHub Actions: gofmt, vet, the tests with the
+  race detector, staticcheck and govulncheck.
 - The Power tab is now **System**: Quick settings, then Session (the power actions), with
   headings only when both have rows. `-mode power` still works, and opens it on Lock screen.
 - Secondary text (counts, subtitles, the key hint) is brightened where a theme's `muted`
@@ -52,6 +59,17 @@ Notable changes to apptray. The format follows [Keep a Changelog](https://keepac
 
 ### Fixed
 
+- Running a quick setting froze the window for up to two seconds while apptray waited to
+  see whether it failed. The wait is now in the background, with "Running …" in the window.
+- A power action that was refused (hibernate not configured, polkit saying no) closed the
+  window as if it had worked. apptray now waits briefly, hidden, and comes back with the
+  reason.
+- `searchmode = prefix` could rank an app found by a keyword above one whose name matched:
+  `fox` put an app with the keyword "fox" above Firefox. Name matches come first again, as
+  in fuzzy mode, and a trailing space no longer counts.
+- `Exec=` lines are read as GNOME and rofi read them: single quotes group an argument
+  (`sh -c 'cd ~/game && ./run.sh'`), and the spec's escapes are undone first, so the
+  shortcuts Wine creates get their paths' backslashes right.
 - A damaged `state.json` (a crash mid-save, a bad hand edit) or an applications folder it
   couldn't read stopped apptray from opening at all, silently when started from an i3 key, and
   a fullscreen game it had already taken out of fullscreen stayed that way. Now apptray opens

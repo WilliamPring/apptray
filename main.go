@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -22,7 +23,27 @@ import (
 	"apptray/internal/wm"
 )
 
-const version = "1.0.0"
+// version is set at build time by a package build, which has no git to ask:
+//
+//	go build -ldflags "-X main.version=1.1.0"
+//
+// Left empty, it comes from what Go records in the binary (see versionString).
+var version = ""
+
+// versionString is what -version prints. A build from a git checkout knows
+// its own version: the tag it was built at, or for anything in between, the
+// last tag, the commit and whether there were uncommitted changes, such as
+// v1.1.1-0.20261228101500-eaad4c7a1b2c+dirty. That tells a bug report exactly
+// what was running.
+func versionString() string {
+	if version != "" {
+		return version
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+		return strings.TrimPrefix(bi.Main.Version, "v")
+	}
+	return "unknown (built without git; see CONTRIBUTING.md)"
+}
 
 // started is as close to the process starting as Go code gets: package
 // variables are set before main runs. APPTRAY_TIMINGS counts from here.
@@ -36,7 +57,7 @@ func main() {
 
 	// Print version and exit if -version flag is set
 	if *versionFlag {
-		fmt.Printf("apptray version %s\n", version)
+		fmt.Printf("apptray version %s\n", versionString())
 		os.Exit(0)
 	}
 	// APPTRAY_TIMINGS=1 prints where the time to open the window went.

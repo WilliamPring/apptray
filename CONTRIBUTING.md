@@ -5,7 +5,7 @@ issue first so we can agree on the approach before you put time into it.
 
 ## Building
 
-You need Go 1.22 or newer, a C compiler, and the X11/GL development headers that Fyne
+You need Go 1.26 or newer, a C compiler, and the X11/GL development headers that Fyne
 builds against. On Arch:
 
 ```sh
@@ -20,6 +20,15 @@ go build .        # just build
 go test ./...
 go vet ./...
 gofmt -l .        # should print nothing
+```
+
+CI runs the same on every push and pull request, plus the race detector,
+[staticcheck](https://staticcheck.dev) and [govulncheck](https://go.dev/doc/security/vuln/).
+To run those two locally:
+
+```sh
+go run honnef.co/go/tools/cmd/staticcheck@latest ./...
+go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 ```
 
 Only `internal/ui` touches the GUI, and its tests use Fyne's headless driver, so the whole
@@ -111,7 +120,8 @@ behaviour can be tested in `launcher` with plain values and no window.
 ## Releasing
 
 1. Move the **Unreleased** entries in `CHANGELOG.md` under the new version.
-2. Bump `version` in `main.go` and `pkgver` in `PKGBUILD`.
+2. Bump `pkgver` in `PKGBUILD`. `main.go` needs no change: a build from git takes its
+   version from the tag, and the PKGBUILD passes `pkgver` in with `-ldflags`.
 3. Tag and push: `git tag v1.1.0 && git push origin v1.1.0`, then publish a GitHub release
    from the tag.
 4. Update the PKGBUILD checksum: `updpkgsums`, then `makepkg -si` to test it.
