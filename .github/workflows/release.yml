@@ -1,0 +1,320 @@
+# Tag-triggered release pipeline for apptray.
+#
+# Flow (triggered by pushing a v* tag, e.g. v1.0.0):
+#   verify  - builds and tests in a clean Arch Linux container (the same
+#             environment the AUR build uses), computes the sha256 of the
+#             GitHub tag tarball, fills it into a copy of the PKGBUILD, and
+#             generates the .SRCINFO the AUR commit needs. The repository
+#             PKGBUILD intentionally keeps sha256sums=('SKIP') until the
+#             first tag exists (a tag cannot exist before the checksum can
+#             be computed - chicken and egg).
+#   release - publishes a GitHub release carrying the filled PKGBUILD,
+#             .SRCINFO and a sha256sums.txt, with notes extracted from
+#             CHANGELOG.md.
+#   aur     - if the AUR_SSH_PRIVATE_KEY secret is configured, pushes the
+#             filled PKGBUILD and .SRCINFO to
+#             ssh://aur@aur.archlinux.org/apptray.git; otherwise prints
+#             manual submission instructions.
+#
+# Nothing in this workflow pushes to the origin repository.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify:
+    name: Verify build (Arch Linux)
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 30
+    outputs:
+      # Exposed for visibility/observability; downstream jobs consume the
+      # artifact (the filled PKGBUILD), not this string.
+      source_sha256: ${{ steps.checksum.outputs.sha256 }}
+    steps:
+      # The archlinux image ships no git, and actions/checkout shells out to
+      # the system git inside the job container. Upgrade fully first so the
+      # toolchain matches a current Arch system.
+      - name: Bootstrap git for checkout
+        run: |
+          set -euo pipefail
+          pacman -Syu --noconfirm
+          pacman -S --needed --noconfirm git
+
+      # actions/checkout is a JavaScript action; the runner supplies a
+      # container-compatible Node runtime, so no node install is needed here.
+      - uses: actions/checkout@v7
+
+      # Package list determined empirically in archlinux:latest: the README's
+      # Fyne list alone is not enough - cgo compilation needs gcc and
+      # pkg-config, and go-gl/glfw's Wayland path needs libxkbcommon.
+      - name: Install build and test dependencies
+        run: |
+          set -euo pipefail
+          pacman -S --needed --noconfirm \
+            curl go gcc pkg-config libxkbcommon libxcursor libxrandr \
+            libxinerama libxi libxxf86vm mesa shellcheck shadow
+
+      - name: Shellcheck release scripts
+        run: |
+          set -euo pipefail
+          shellcheck scripts/*.sh
+
+      - name: Shellcheck PKGBUILD
+        # SC2148/SC2034/SC2154/SC2164 are makepkg idioms (makepkg defines
+        # pkgname/pkgver/srcdir/pkgdir itself and runs the functions under
+        # its own shell options) that shellcheck cannot know about.
+        run: |
+          set -euo pipefail
+          shellcheck --exclude=SC2148,SC2034,SC2154,SC2164 PKGBUILD
+
+      - name: go vet
+        run: |
+          set -euo pipefail
+          export GOFLAGS=-mod=readonly
+          go vet ./...
+
+      - name: go test
+        run: |
+          set -euo pipefail
+          export GOFLAGS=-mod=readonly
+          go test ./...
+
+      - name: go build
+        run: |
+          set -euo pipefail
+          export GOFLAGS=-mod=readonly
+          go build -o "$RUNNER_TEMP/apptray" .
+
+      # Downloads the exact tarball the AUR PKGBUILD references, so the
+      # checksum can never disagree with the published source. Retries
+      # because GitHub's tag-tarball endpoint can lag the tag by seconds.
+      # Never pipe curl straight into sha256sum: a 404 with -f yields empty
+      # input and a bogus "empty string" hash.
+      - name: Compute source checksum and fill PKGBUILD
+        id: checksum
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          version="${tag#v}"
+          pkgname="$(sed -n 's/^pkgname=//p' PKGBUILD | head -n1)"
+          if [ -z "$pkgname" ]; then
+            echo "::error::could not read pkgname from PKGBUILD"
+            exit 1
+          fi
+          url="https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${tag}.tar.gz"
+          tarball="$(mktemp)"
+          trap 'rm -f "$tarball"' EXIT
+          sha=""
+          for attempt in 1 2 3 4 5; do
+            if curl -fsSL -o "$tarball" "$url"; then
+              sha="$(sha256sum "$tarball" | awk '{print $1}')"
+              break
+            fi
+            echo "::warning::tag tarball not downloadable yet (attempt ${attempt}/5), retrying in 5s"
+            sleep 5
+          done
+          if [ -z "$sha" ]; then
+            echo "::error::could not download ${url} after 5 attempts"
+            exit 1
+          fi
+          # First field must match the PKGBUILD source= rename target
+          # (${pkgname}-${pkgver}.tar.gz) so makepkg/AUR helpers agree.
+          printf '%s  %s-%s.tar.gz\n' "$sha" "$pkgname" "$version" > sha256sums.txt
+          cat sha256sums.txt
+          echo "sha256=${sha}" >> "$GITHUB_OUTPUT"
+          # Fill the real checksum into the workspace PKGBUILD so the release
+          # asset and the AUR push both carry a valid (non-SKIP) source sum.
+          sed -i "s/^sha256sums=.*/sha256sums=('${sha}')/" PKGBUILD
+          grep '^sha256sums=' PKGBUILD
+
+      # AUR requires a committed .SRCINFO alongside the PKGBUILD. makepkg
+      # ships with pacman in the base Arch image but refuses to run as root
+      # (useradd comes from shadow, installed above), and this container runs
+      # as root, so generate it as an unprivileged user. --printsrcinfo only
+      # parses the PKGBUILD: no build, no download.
+      - name: Generate .SRCINFO for the AUR commit
+        run: |
+          set -euo pipefail
+          useradd -m builder
+          work="$(mktemp -d)"
+          cp PKGBUILD "$work/"
+          chown -R builder:builder "$work"
+          su builder -c "cd '$work' && makepkg --printsrcinfo" > .SRCINFO
+          rm -rf "$work"
+          if [ ! -s .SRCINFO ]; then
+            echo "::error::makepkg --printsrcinfo produced no output"
+            exit 1
+          fi
+          head -n 5 .SRCINFO
+
+      - name: Upload release assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-assets
+          path: |
+            PKGBUILD
+            .SRCINFO
+            sha256sums.txt
+
+  release:
+    name: Create GitHub release
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download release assets from verify
+        uses: actions/download-artifact@v8
+        with:
+          name: release-assets
+          path: assets
+
+      - name: Extract CHANGELOG section for this version
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          # Print the "## <version>" section (heading included), stopping at
+          # the next "## " heading. The heading must be exactly "## <version>"
+          # - the same strict contract scripts/release.sh checks - so a date
+          # suffix ("## 1.1.0 - 2026-01-01") is rejected here and by the
+          # release script alike. Fails loudly if the section is missing or
+          # empty - a release without notes is a bug, not a default.
+          awk -v ver="$version" '
+            /^## / {
+              if (started) exit
+              if ($0 == "## " ver) started = 1
+            }
+            started { print }
+          ' CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "::error::CHANGELOG.md has no '## ${version}' section"
+            exit 1
+          fi
+          cat release-notes.md
+
+      - name: Create or update GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Idempotent on re-run: if the release for this tag already exists
+          # (e.g. an earlier run failed at the AUR step), update the notes
+          # and re-upload the assets with --clobber instead of failing.
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release edit "${GITHUB_REF_NAME}" \
+              --title "apptray ${GITHUB_REF_NAME}" \
+              --notes-file release-notes.md
+            gh release upload "${GITHUB_REF_NAME}" \
+              assets/PKGBUILD assets/.SRCINFO assets/sha256sums.txt --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" \
+              --title "apptray ${GITHUB_REF_NAME}" \
+              --notes-file release-notes.md \
+              assets/PKGBUILD assets/.SRCINFO assets/sha256sums.txt
+          fi
+
+  aur:
+    name: AUR submission
+    needs: [verify, release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # The `secrets` context is not available in step-level `if` expressions
+      # (allowed there: env, github, inputs, job, matrix, needs, runner,
+      # steps, strategy, vars), so the secret is surfaced via env and the
+      # presence decision is passed on through this step's output. The push
+      # step is gated strictly on that output, never on the raw secret.
+      - name: Check AUR deploy secret
+        id: aur_secret
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          if [ -n "$AUR_SSH_PRIVATE_KEY" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download release assets from verify
+        uses: actions/download-artifact@v8
+        with:
+          name: release-assets
+          path: assets
+
+      - name: Push PKGBUILD to AUR
+        if: steps.aur_secret.outputs.configured == 'true'
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p "$HOME/.ssh"
+          chmod 700 "$HOME/.ssh"
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > "$HOME/.ssh/aur_deploy_key"
+          chmod 600 "$HOME/.ssh/aur_deploy_key"
+          # Trust-on-first-use host keys. Pinning AUR's published fingerprint
+          # would be stricter, but Arch rotates host keys and a stale pin
+          # would break every push until the workflow is edited; the deploy
+          # key itself is scoped to the apptray AUR repository only.
+          ssh-keyscan aur.archlinux.org >> "$HOME/.ssh/known_hosts" 2>/dev/null
+          if ! grep -q '^aur.archlinux.org ' "$HOME/.ssh/known_hosts"; then
+            echo "::error::ssh-keyscan failed for aur.archlinux.org"
+            exit 1
+          fi
+          # printf lines, not a heredoc: YAML indentation would break the
+          # EOF terminator. $HOME expanded at write time (absolute path).
+          printf '%s\n' \
+            'Host aur.archlinux.org' \
+            '  User aur' \
+            "  IdentityFile $HOME/.ssh/aur_deploy_key" \
+            '  IdentitiesOnly yes' >> "$HOME/.ssh/config"
+          chmod 600 "$HOME/.ssh/config"
+          if ! git clone ssh://aur@aur.archlinux.org/apptray.git aur-repo; then
+            echo "::error::could not clone ssh://aur@aur.archlinux.org/apptray.git - the AUR package may not exist yet. Register it first at https://aur.archlinux.org/ (see the manual instructions step)."
+            exit 1
+          fi
+          # The AUR requires a committed .SRCINFO alongside the PKGBUILD;
+          # verify generated it from the filled PKGBUILD (makepkg
+          # --printsrcinfo) and shipped it as a release asset.
+          cp assets/PKGBUILD aur-repo/PKGBUILD
+          cp assets/.SRCINFO aur-repo/.SRCINFO
+          cd aur-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add PKGBUILD .SRCINFO
+          if git diff --cached --quiet; then
+            echo "AUR package already matches v${version}; nothing to push."
+          else
+            git commit -m "apptray v${version}"
+            git push
+          fi
+
+      - name: Print manual AUR submission instructions
+        if: steps.aur_secret.outputs.configured != 'true'
+        run: |
+          set -euo pipefail
+          {
+            echo "## AUR submission skipped"
+            echo ""
+            echo "The \`AUR_SSH_PRIVATE_KEY\` secret is not configured, so the automatic AUR push was skipped. To submit \`${GITHUB_REF_NAME}\` manually:"
+            echo ""
+            echo "1. Download the release assets of \`${GITHUB_REF_NAME}\` from the GitHub release: **PKGBUILD** (checksum already filled in), **.SRCINFO** and **sha256sums.txt**."
+            echo "2. If this is the first submission, register the package at https://aur.archlinux.org/, then clone it: \`git clone ssh://aur@aur.archlinux.org/apptray.git\`"
+            echo "3. Copy PKGBUILD and .SRCINFO into the clone and push: \`git add PKGBUILD .SRCINFO && git commit -m \"apptray ${GITHUB_REF_NAME}\" && git push\`"
+            echo "4. To automate this next time, add your AUR deploy key as the repository secret \`AUR_SSH_PRIVATE_KEY\`."
+          } | tee -a "$GITHUB_STEP_SUMMARY"

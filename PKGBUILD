@@ -7,7 +7,11 @@ arch=('x86_64' 'aarch64')
 url='https://github.com/WilliamPring/apptray'
 license=('MIT')
 depends=('glibc' 'libglvnd' 'libx11' 'libxcursor' 'libxrandr' 'libxinerama' 'libxi' 'libxxf86vm')
-makedepends=('go')
+# Fyne builds via cgo: gcc + pkg-config and the X11/GL header set are needed
+# at build time (and by the full test suite in check()). Verified against a
+# clean archlinux container; without these a clean-chroot AUR build fails.
+makedepends=('go' 'gcc' 'pkg-config' 'libxkbcommon' 'libxcursor' 'libxrandr'
+             'libxinerama' 'libxi' 'libxxf86vm' 'mesa')
 optdepends=('i3-wm: window switching and focus'
             'sway: window switching and focus under sway'
             'i3lock: Lock screen under i3'
@@ -35,8 +39,7 @@ build() {
 check() {
   cd "${pkgname}-${pkgver}"
   export GOPATH="${srcdir}/gopath"
-  go test ./internal/config/... ./internal/desktop/... ./internal/launcher/... ./internal/power/... \
-    ./internal/search/... ./internal/spawn/... ./internal/store/... ./internal/wm/...
+  go test ./...
 }
 
 package() {

@@ -110,8 +110,7 @@ behaviour can be tested in `launcher` with plain values and no window.
 
 ## Releasing
 
-1. Move the **Unreleased** entries in `CHANGELOG.md` under the new version.
-2. Bump `version` in `main.go` and `pkgver` in `PKGBUILD`.
-3. Tag and push: `git tag v1.1.0 && git push origin v1.1.0`, then publish a GitHub release
-   from the tag.
-4. Update the PKGBUILD checksum: `updpkgsums`, then `makepkg -si` to test it.
+Move the **Unreleased** entries in `CHANGELOG.md` under a new version, then run
+`scripts/release.sh <version>`, review and push the tag, and let CI publish the release.
+
+The full flow, including the AUR submission, is in [docs/release.md](docs/release.md).
